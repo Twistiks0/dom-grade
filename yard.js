@@ -3,6 +3,50 @@ const ctx = canvas.getContext('2d')
 const counter = document.querySelector('output')
 const city = document.querySelector('#city')
 let sim, material, hand, last, debt = 0
+const compass = document.querySelector('#compass')
+const needle = document.querySelector('#needle')
+const bearing = document.querySelector('#bearing')
+const force = document.querySelector('#force')
+const strength = document.querySelector('#strength')
+let angle
+
+function setAngle(value) {
+  angle = (Math.round(value)+360)%360
+  const direction = ['С','СВ','В','ЮВ','Ю','ЮЗ','З','СЗ'][Math.round(angle/45)%8]
+  needle.style.transform = 'rotate('+angle+'deg)'
+  bearing.textContent = angle+'° · '+direction
+  compass.setAttribute('aria-valuenow',angle)
+  compass.setAttribute('aria-valuetext',bearing.textContent)
+}
+function aim(e) {
+  const r = compass.getBoundingClientRect()
+  const x = e.clientX-r.left-r.width/2, y = e.clientY-r.top-r.height/2
+  if(Math.hypot(x,y)<5) return
+  const degrees = Math.atan2(x,-y)*180/Math.PI
+  const nearest = Math.round(degrees/45)*45
+  setAngle(Math.abs(nearest-degrees)<5 ? nearest : degrees)
+}
+compass.onpointerdown = e=>{
+  if(e.button!==0) return
+  compass.setPointerCapture(e.pointerId)
+  aim(e)
+}
+compass.onpointermove = e=>{
+  if(compass.hasPointerCapture(e.pointerId)) aim(e)
+}
+compass.onkeydown = e=>{
+  const delta = {ArrowLeft:-1,ArrowRight:1,ArrowDown:-1,ArrowUp:1}[e.key]
+  if(!delta) return
+  e.preventDefault()
+  setAngle(angle+delta*(e.shiftKey?45:1))
+}
+setAngle(90)
+force.oninput = ()=>strength.value = force.value
+strength.oninput = ()=>{
+  force.value = strength.value || 0
+  if(strength.value && !strength.validity.valid) strength.value = force.value
+}
+strength.onchange = ()=>strength.value = force.value
 
 function resize() {
   const stage = canvas.parentElement
@@ -24,8 +68,10 @@ function reset(type) {
 }
 for(const button of document.querySelectorAll('[data-type]'))
   button.onclick = ()=>reset(button.dataset.type)
-document.querySelector('#reset').onclick = ()=>reset(material)
-document.querySelector('#drop').onclick = ()=>{hand=null;sim.drop()}
+document.querySelector('#reset').onclick = ()=>{
+  strength.value = force.value = 0
+  reset(material)
+}
 
 function point(e) {
   const r = canvas.getBoundingClientRect()
@@ -34,8 +80,7 @@ function point(e) {
 canvas.onpointerdown = e=>{
   if(hand || e.button!==0) return
   const p = point(e)
-  const bodies = sim.weight ? [sim.weight,...sim.parts] : sim.parts
-  const body = Matter.Query.point(bodies,p)[0] || sim.parts.find(b=>{
+  const body = Matter.Query.point(sim.parts,p)[0] || sim.parts.find(b=>{
     const d = Vector.rotate(Vector.sub(p,b.position),-b.angle)
     return Math.abs(d.x)<b.w/2+12 && Math.abs(d.y)<b.h/2+10
   })
@@ -55,10 +100,6 @@ function moveHand(e) {
 canvas.onpointermove = moveHand
 canvas.onpointerup = canvas.onpointercancel = canvas.onlostpointercapture = e=>{
   if(hand?.id!==e.pointerId) return
-  if(e.type==='pointerup'){
-    moveHand(e)
-    if(!hand.drag) sim.cut(hand.body)
-  }
   sim.release()
   hand = null
 }
@@ -77,8 +118,7 @@ function drawPart(b) {
   ctx.save()
   ctx.translate(b.position.x,b.position.y)
   ctx.rotate(b.angle)
-  if(b.role==='post') ctx.rotate(Math.PI/2)
-  const w = Math.max(b.w,b.h), h = Math.min(b.w,b.h)
+  const {w,h} = b
   const [face,light,dark] = sim.mat.colors
   ctx.translate(-w/2,-h/2)
   rect(-2,-2,w+4,h+4,ink)
@@ -96,11 +136,35 @@ function drawPart(b) {
     rect(0,4,w,2,dark)
     for(let i=12;i<w;i+=26) disc(i,h/2+1,1.6,light)
   }
+  for(const x of [12,68]) {
+    rect(x-2,10,36,43,dark)
+    rect(x,9,32,41,'#e1d3bb')
+    rect(x+3,12,26,34,ink)
+    const lit = (sim.parts.indexOf(b)+(x===12?1:0))%3!==0
+    rect(x+4,13,24,32,lit?'#ffc365':'#485475')
+    rect(x+4,13,24,11,lit?'#ffebac':'#617094')
+    rect(x+15,12,2,34,'#c7b9aa')
+    rect(x+3,25,26,2,'#c7b9aa')
+    rect(x-3,47,38,4,'#eee1ce')
+  }
   if(hand?.body===b) rect(0,0,w,h,'#fff8')
   ctx.restore()
 }
+let travel = 0
 function render() {
   ctx.clearRect(0,0,400,460)
+  if(force.valueAsNumber) {
+    ctx.save()
+    ctx.translate(200,222)
+    ctx.rotate((angle-90)*Math.PI/180)
+    for(let i=0;i<36;i++) {
+      const x = (i*191+travel)%660-330
+      const y = i*137%600-300
+      rect(x,y,10+force.valueAsNumber*.45,2,'#d7f6ff88')
+      rect(x-8,y,4,2,'#d7f6ff55')
+    }
+    ctx.restore()
+  }
   rect(0,444,400,16,ink)
   rect(0,444,400,4,'#c89485')
   for(let x=0;x<400;x+=20){
@@ -110,58 +174,18 @@ function render() {
     rect(0,0,10,9,'#e6a14e')
     ctx.restore()
   }
-  if(!sim.weight) {
-    ctx.save()
-    ctx.setLineDash([5,5])
-    ctx.strokeStyle='#ffda91'
-    ctx.lineWidth=2
-    ctx.beginPath()
-    ctx.arc(220,34,26,0,2*Math.PI)
-    ctx.moveTo(220,61)
-    ctx.lineTo(220,120)
-    ctx.stroke()
-    ctx.restore()
-    rect(217,21,6,20,'#ffda91')
-    for(let i=0;i<10;i++) rect(209+i,37+i,22-2*i,1,'#ffda91')
-  }
   sim.parts.forEach(drawPart)
-  for(const j of sim.joints) {
-    const {x,y} = sim.center(j)
-    disc(x,y,9,ink)
-    disc(x,y,6.5,j.stress>.7?'#ff5443':j.stress>.35?'#ffb541':'#96f1ca')
-    disc(x,y,3,ink)
-  }
-  if(sim.weight) {
-    const b = sim.weight
-    ctx.save()
-    ctx.translate(b.position.x,b.position.y)
-    ctx.rotate(b.angle)
-    disc(0,0,27,ink)
-    disc(0,0,24,'#983c35')
-    disc(-2,-4,21,'#f8723d')
-    disc(-8,-11,6,'#ffd28c')
-    rect(-22,0,44,8,ink)
-    for(let i=-16;i<20;i+=10) rect(i,2,5,4,'#ffbc5f')
-    ctx.restore()
-  }
-  for(const f of sim.flashes) {
-    ctx.save()
-    ctx.translate(f.x,f.y)
-    ctx.globalAlpha=f.life
-    for(let i=0;i<8;i++){
-      ctx.rotate(Math.PI/4)
-      rect(6+28*(1-f.life),-2,10,4,'#ffdc7f')
-    }
-    ctx.restore()
-  }
-  const label = 'Стыки  '+sim.joints.length+' / 11'
+  const top = sim.parts[sim.parts.length-1]
+  const label = 'Сдвиг верха  '+Math.round(Math.abs(top.position.x-200))+' px'
   if(counter.textContent!==label) counter.textContent=label
 }
 function frame(now) {
   debt += Math.min(50,now-(last??now))
   last = now
   while(debt>=step) {
-    sim.tick()
+    const power = force.valueAsNumber
+    travel += power*.04
+    sim.tick(angle,power)
     debt-=step
   }
   render()

@@ -15,26 +15,51 @@ main{flex:1;min-height:0;display:grid;place-items:end center;grid-template-rows:
 canvas{position:relative;touch-action:none;cursor:grab}
 canvas:active{cursor:grabbing}
 footer{padding-bottom:max(12px,env(safe-area-inset-bottom))}
-p{text-align:center;margin:0 0 12px;font-size:13px;color:#ded6ef}
+.wind{display:grid;grid-template-columns:92px 1fr;align-items:center;gap:16px;margin-bottom:12px}
+#compass{position:relative;width:92px;height:92px;cursor:crosshair;touch-action:none;border-radius:50%;border:1px solid #827996;background:#25253e;color:#ded6ef;font-size:11px;line-height:1}
+#compass::before{content:"";position:absolute;inset:15px;border-radius:50%;background:repeating-conic-gradient(#928cae 0 2deg,transparent 2deg 15deg)}
+#compass::after{content:"";position:absolute;inset:19px;border-radius:50%;background:#19192e}
+#compass span{position:absolute;transform:translate(-50%,-50%)}
+#needle{position:absolute;inset:21px 38px;z-index:1;pointer-events:none;background:linear-gradient(#ffbc5f 50%,#8585ad 50%);clip-path:polygon(50% 0,100% 50%,50% 100%,0 50%)}
+#needle::after{content:"";position:absolute;inset:20px 3px;border-radius:50%;background:#19192e;border:2px solid #fff4df}
+.reading{display:flex;align-items:center;justify-content:space-between;gap:4px}
+#bearing,#strength{font:inherit;font-variant-numeric:tabular-nums;color:#ffcb78}
+#strength{width:68px;padding:5px;border:1px solid #625d78;border-radius:6px;background:#282840;text-align:center}
+label.reading{margin-top:5px}
+#force{display:block;width:100%;margin:0;height:28px;accent-color:#ffbc5f;cursor:pointer}
 section{display:flex;gap:6px}
 button{flex:1;border:1px solid #625d78;box-shadow:inset 0 -3px #15162b55;background:#33334b;color:inherit;border-radius:8px;min-height:44px;font:inherit;cursor:pointer}
 button[aria-pressed=true]{color:#ffcf80;border-color:#ffc06d;background:#513c40}
 button:active{transform:translateY(2px)}
-#drop{background:#ffbc5f;color:#281b2d;flex:2;border-color:#ffdb91}
-section+section{margin-top:9px}
+#reset{background:#ffbc5f;color:#281b2d;border-color:#ffdb91;margin-left:6px}
+@media(max-width:350px),(max-height:500px) and (orientation:landscape){
+button{padding:0 2px;font-size:12px}
+.wind{gap:10px;font-size:13px}
+}
 @media(max-height:500px) and (orientation:landscape){
 body{display:grid;grid-template-columns:1fr 280px;grid-template-rows:auto 1fr;padding-right:env(safe-area-inset-right)}
 main{grid-area:1/1/3/2;height:100%}header{grid-column:2}strong{font-size:13px}
 }
 </style>
 <header><strong>ПОЛИГОН <span style="color:#ffbc5f">02</span></strong><output></output></header>
-<main><div id="city"></div><canvas aria-label="Двухэтажный каркас"></canvas></main>
+<main><div id="city"></div><canvas aria-label="Дом из блоков"></canvas></main>
 <footer>
-<p>Тап по стойке убирает её. Тяни за любую деталь.</p>
-<section aria-label="Материал каркаса">
+<div class="wind">
+  <div id="compass" role="slider" tabindex="0" aria-label="Куда дует ветер, в градусах" aria-valuemin="0" aria-valuemax="359" aria-valuenow="90">
+    <span style="left:50%;top:9%;color:#ffcb78">С</span><span style="left:91%;top:50%">В</span>
+    <span style="left:50%;top:91%">Ю</span><span style="left:9%;top:50%">З</span>
+    <div id="needle"></div>
+  </div>
+  <div>
+    <div class="reading">Куда дует <span id="bearing">90° · В</span></div>
+    <label class="reading">Сила ветра <input id="strength" type="number" min="0" max="100" value="0" inputmode="numeric"></label>
+    <input id="force" type="range" min="0" max="100" value="0" aria-label="Сила ветра">
+  </div>
+</div>
+<section aria-label="Материал блоков и сброс">
 <button data-type="wood">Дерево</button><button data-type="concrete">Бетон</button><button data-type="steel">Сталь</button>
+<button id="reset">Заново</button>
 </section>
-<section><button id="drop">Сбросить груз</button><button id="reset">Заново</button></section>
 </footer>
 <script src="vendor/matter.min.js"></script>
 <script src="physics.js"></script>
