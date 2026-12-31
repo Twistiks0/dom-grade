@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Полигон · DOM-GRADE</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;height:100vh;height:100dvh;background:#19192e;color:#fff4df;font:600 14px system-ui;display:flex;flex-direction:column;user-select:none;-webkit-user-select:none}
+header,footer{width:min(100%,520px);margin:auto;padding:12px 14px}
+header{display:flex;align-items:center;justify-content:space-between;padding-top:max(12px,env(safe-area-inset-top))}
+strong{font-size:16px;letter-spacing:1.6px}
+output{color:#ffcb78;font-variant-numeric:tabular-nums}
+main{flex:1;min-height:0;display:grid;place-items:end center;grid-template-rows:minmax(0,1fr);background:#182044;position:relative;overflow:hidden}
+#city{position:absolute;width:100%;bottom:0;background:url(yard.svg) center bottom / auto 100% repeat-x}
+canvas{position:relative;touch-action:none;cursor:grab}
+canvas:active{cursor:grabbing}
+footer{padding-bottom:max(12px,env(safe-area-inset-bottom))}
+p{text-align:center;margin:0 0 12px;font-size:13px;color:#ded6ef}
+section{display:flex;gap:6px}
+button{flex:1;border:1px solid #625d78;box-shadow:inset 0 -3px #15162b55;background:#33334b;color:inherit;border-radius:8px;min-height:44px;font:inherit;cursor:pointer}
+button[aria-pressed=true]{color:#ffcf80;border-color:#ffc06d;background:#513c40}
+button:active{transform:translateY(2px)}
+#drop{background:#ffbc5f;color:#281b2d;flex:2;border-color:#ffdb91}
+section+section{margin-top:9px}
+@media(max-height:500px) and (orientation:landscape){
+body{display:grid;grid-template-columns:1fr 280px;grid-template-rows:auto 1fr;padding-right:env(safe-area-inset-right)}
+main{grid-area:1/1/3/2;height:100%}header{grid-column:2}strong{font-size:13px}
+}
+</style>
+<header><strong>ПОЛИГОН <span style="color:#ffbc5f">02</span></strong><output></output></header>
+<main><div id="city"></div><canvas aria-label="Двухэтажный каркас"></canvas></main>
+<footer>
+<p>Тап по стойке убирает её. Тяни за любую деталь.</p>
+<section aria-label="Материал каркаса">
+<button data-type="wood">Дерево</button><button data-type="concrete">Бетон</button><button data-type="steel">Сталь</button>
+</section>
+<section><button id="drop">Сбросить груз</button><button id="reset">Заново</button></section>
+</footer>
+<script src="vendor/matter.min.js"></script>
+<script src="physics.js"></script>
+<script src="yard.js"></script>
+</html>
