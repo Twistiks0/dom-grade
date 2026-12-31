@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>DOM-GRADE</title>
+<style>
+  * { box-sizing: border-box }
+  body { margin: 0; background: #98b7c8; color: #233344; user-select: none; -webkit-user-select: none }
+  #scene { position: absolute; width: 100%; height: 100%; touch-action: none; cursor: grab }
+  #scene:active { cursor: grabbing }
+  button, .balance, footer {
+    background: #dca144;
+    border: 2px solid #303940;
+    box-shadow: inset 0 1px #f4c778, inset 0 -3px #ac7436, 0 2px 4px #19242d40;
+    position: fixed;
+  }
+  button {
+    top: max(14px, env(safe-area-inset-top)); left: max(14px, env(safe-area-inset-left));
+    width: 48px; height: 48px; border-radius: 7px; cursor: pointer;
+  }
+  button:active { transform: translateY(3px) }
+  button::before, button::after {
+    content: ""; position: absolute; inset: 20px 10px; background: #28323b;
+    border-radius: 4px; transform: rotate(45deg);
+  }
+  button::after { transform: rotate(-45deg) }
+  .balance {
+    top: max(16px, env(safe-area-inset-top)); right: max(14px, env(safe-area-inset-right));
+    display: flex; align-items: center; gap: 12px; padding: 3px 15px 5px 5px;
+    border-radius: 7px; font: 650 20px/1 system-ui; background: #303c46; color: white;
+    box-shadow: inset 0 1px #52616b, 0 2px 4px #19242d40;
+  }
+  .coin {
+    width: 28px; height: 28px; border: 2px solid #deb568; border-radius: 50%;
+    color: #deb568; text-align: center; font: 600 17px/24px system-ui;
+  }
+  footer {
+    bottom: -8px; left: 50%; transform: translateX(-50%); width: min(78vw, 430px);
+    height: calc(clamp(64px, 10vh, 98px) + env(safe-area-inset-bottom) + 8px);
+    border-radius: 14px 14px 0 0; padding: 16px 27px calc(13px + env(safe-area-inset-bottom));
+  }
+  footer::before {
+    content: ""; display: block; height: 100%; border: 2px solid #20282e; border-radius: 5px;
+    background: #39434b; box-shadow: inset 0 3px 5px #1b242c88, 0 1px #efc57b;
+  }
+  footer::after {
+    content: ""; position: absolute; top: 0; left: 33%; width: 34%; height: 8px;
+    background: repeating-linear-gradient(-55deg,#273744 0 7px, transparent 7px 14px);
+  }
+  footer i {
+    position: absolute; top: 32px; left: 9px; width: 10px; height: 10px; border-radius: 50%;
+    background: linear-gradient(135deg,#bcc9cc 43%,#344555 43% 57%,#93a7ae 57%); border: 2px solid #30404e;
+  }
+  footer i+i { left: auto; right: 9px }
+  @media(max-height: 480px) { footer { height: calc(60px + env(safe-area-inset-bottom)) } }
+</style>
+<svg id="scene" xmlns="http://www.w3.org/2000/svg" aria-label="Дом с часами на городской улице">
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#182044"/><stop offset=".34" stop-color="#51477c"/>
+      <stop offset=".61" stop-color="#bd607d"/><stop offset=".8" stop-color="#ffa264"/>
+    </linearGradient>
+    <linearGradient id="glass" x2="0" y2="1">
+      <stop stop-color="#f5824e"/><stop offset="1" stop-color="#ffe799"/>
+    </linearGradient>
+    <linearGradient id="shadow" x2=".28" y2="1">
+      <stop stop-color="#271938" stop-opacity="0"/><stop offset="1" stop-color="#231c42" stop-opacity=".85"/>
+    </linearGradient>
+    <radialGradient id="glow">
+      <stop stop-color="#ffb546" stop-opacity=".65"/><stop offset="1" stop-color="#ff9552" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="block" width="216" height="230" patternUnits="userSpaceOnUse">
+      <path d="M0 230V98H17V90H60V98H80V161H115V46H133V31H151V46H207V230" fill="#353052"/>
+      <path d="M0 100H79M115 48H207M81 162H115" stroke="#ad6074" stroke-width="3"/>
+      <path d="M8 116H67M8 139H67M8 162H67M126 68H197M126 91H197M126 114H197M126 137H197M126 160H197" stroke="#62527a" stroke-dasharray="9 6" stroke-width="13"/>
+      <path d="M23 116H32M53 139H62M141 68H165M171 114H180M126 137H135" stroke="#ffb26a" stroke-dasharray="9 6" stroke-width="13"/>
+      <path d="M162 46V6M152 12H176M157 19H170M27 89V64H43V89" fill="none" stroke="#383252" stroke-width="3"/>
+    </pattern>
+    <g id="lamp">
+      <path d="M-5 0V-21L-2 -26V-113L11 -128H33V-123H13L2 -110V-26L5 -21V0" fill="#19182e"/>
+      <path d="M17 -119L23 -129H38L46 -119Z" fill="#19182e"/>
+      <path d="M21 -119L-9 -3H75L42 -119" fill="#ffb358" opacity=".14"/>
+      <circle cx="31" cy="-116" r="37" fill="url(#glow)"/>
+      <path d="M21 -118H42" stroke="#fff1a7" stroke-width="4"/>
+    </g>
+    <g id="lit">
+      <path d="M0 0H32V41H0Z" fill="url(#glass)"/>
+      <path d="M0 0H32V6H7L0 29Z" fill="#bc5044"/>
+      <path d="M0 10H32M0 14H32" stroke="#c9603a" stroke-width="2"/>
+      <path d="M16 0V41M0 18H32" stroke="#593041" stroke-width="3"/>
+    </g>
+    <pattern id="brick" width="48" height="24" patternUnits="userSpaceOnUse">
+      <rect width="48" height="24" fill="#ae6750"/>
+      <path d="M0 0H48M0 12H48M12 0V12M36 12V24" stroke="#d19a7c" stroke-width="1"/>
+      <path d="M13 1h22v10H13" fill="#844936" opacity=".22"/>
+    </pattern>
+    <pattern id="city" width="355" height="300" patternUnits="userSpaceOnUse">
+      <path d="M0 300V110H46V63H64V49H86V63H97V153H145V95H186V126H201V25H245V142H266V79H322V171H355V300" fill="#483962"/>
+      <path d="M60 77V300M81 77V300M214 38V300M232 38V300M281 90V300M307 90V300" stroke="#d27a87" stroke-width="9" stroke-dasharray="14 9"/>
+    </pattern>
+    <pattern id="road" width="100" height="30" patternUnits="userSpaceOnUse">
+      <path d="M0 14H53" stroke="#fff1ce" stroke-width="5"/>
+    </pattern>
+    <g id="cloud" fill="#ee8594" opacity=".38">
+      <path d="M-52 28L24 19 46 8 85 11 133 20 182 23 99 28ZM2 36L67 31 133 35Z"/>
+    </g>
+    <g id="tree">
+      <path d="M-5 0L-3 -74H3L6 0" fill="#5c4a48"/>
+      <path d="M-8 -123L6 -127 19 -111 18 -101 27 -92 24 -78 32 -60 26 -41 11 -32 -9 -30 -26 -43 -31 -66 -23 -85 -25 -94Z" fill="#42685f"/>
+      <path d="M-8 -123L6 -127 14 -111 8 -103 15 -86 9 -67 -5 -63 -13 -47 -26 -43 -31 -66 -23 -85 -25 -94Z" fill="#78926e"/>
+      <path d="M0 -21V-83M0 -56L-14 -70M0 -44L14 -59" stroke="#34665d" stroke-width="4"/>
+    </g>
+    <g id="window">
+      <rect x="-2" y="4" width="46" height="54" fill="#79473b"/>
+      <rect width="42" height="51" fill="#d8c6ae"/>
+      <path fill="#29435a" d="M5 5H37V46H5Z"/>
+      <path fill="#597381" d="M5 10H33V37L5 43Z"/>
+      <path d="M4 23H38M21 5V48" stroke="#c6bcac" stroke-width="2"/>
+      <path d="M-4 49H46V55H-4Z" fill="#e0d5c1"/>
+    </g>
+    <g id="floor">
+      <use href="#window" x="-60"/><use href="#window" x="18"/>
+      <path d="M-76 65H76" stroke="#854f40" stroke-width="2"/>
+    </g>
+  </defs>
+  <rect width="100%" height="100%" fill="url(#sky)"/>
+  <g id="world">
+    <circle cx="134" cy="-454" r="67" fill="url(#glow)"/>
+    <circle cx="134" cy="-454" r="31" fill="#ffe5ae"/>
+    <use href="#cloud" x="-235" y="-485"/><use href="#cloud" x="88" y="-438"/>
+    <use href="#cloud" x="-359" y="-329"/><use href="#cloud" x="292" y="-529"/>
+    <path d="M-150 -555q8 -5 14 4q6 -10 15 -7M-117 -532q6 -4 10 3q5 -7 11 -5M113 -335q7 -5 12 4q6 -9 14 -6" fill="none" stroke="#42728a" stroke-width="3" stroke-linecap="round"/>
+    <rect x="-6000" y="-300" width="12000" height="300" fill="url(#city)" opacity=".42"/>
+    <rect x="-6000" y="-300" width="12000" height="300" fill="url(#city)" transform="translate(85 0) scale(.8 .61)" opacity=".85"/>
+    <g stroke="#493354" stroke-width="4" fill="none">
+      <path d="M-180 0V-306H-165V0M-253 -306H-94L-104 -317H-253ZM-248 -317L-173 -352L-104 -317M-180 -317L-173 -352L-165 -317"/>
+      <path d="M-111 -306V-265q0 10 6 6" stroke-width="2"/>
+      <path d="M-180 -300l15 18 -15 18 15 18 -15 18 15 18 -15 18 15 18 -15 18 15 18 -15 18 15 18 -15 18"/>
+      <path d="M-185 -306h34v23h-34zM-246 -306h30v17h-30z" fill="#493354"/>
+      <path d="M-173 -352v-5" stroke="#ff654b"/>
+    </g>
+    <rect x="-6000" y="-230" width="12000" height="230" fill="url(#block)"/>
+    <path d="M-6000 -42H6000V20H-6000" fill="#1e203a"/>
+    <g fill="none" stroke="#201c35">
+      <path d="M184 0V-296M162 -273H205M162 -254H205" stroke-width="7"/>
+      <path d="M-500 -320Q-173 -186 170 -278Q360 -193 600 -268M-500 -292Q-178 -159 195 -259Q396 -153 600 -249M-500 -285Q-186 -148 195 -254" stroke-width="2"/>
+      <path d="M170 -282v13M195 -282v13M170 -263v13M195 -263v13" stroke-width="5"/>
+    </g>
+    <g style="filter:brightness(.46) hue-rotate(70deg)">
+    <use href="#tree" x="-142"/><use href="#tree" x="167"/>
+    <use href="#tree" transform="translate(119 0) scale(.68)"/>
+    <use href="#tree" x="-310"/><use href="#tree" x="325"/>
+    </g>
+    <rect x="-6000" width="12000" height="5000" fill="#23233c"/>
+    <path d="M-6000 3H6000" stroke="#786176" stroke-width="16"/>
+    <path d="M-6000 15H6000" stroke="#443852" stroke-width="8"/>
+    <path d="M-6000 10H6000" stroke="#b48583" stroke-width="3" stroke-dasharray="42 3"/>
+    <use href="#lamp" x="-185"/><use href="#lamp" transform="translate(192 0) scale(-1 1)"/>
+    <rect x="-6000" y="26" width="12000" height="30" fill="url(#road)"/>
+    <path d="M-98 0H112" stroke="#675253" stroke-width="7"/>
+    <rect x="-79" y="-465" width="158" height="460" fill="url(#brick)" stroke="#783f37" stroke-width="4"/>
+    <rect x="-77" y="-465" width="154" height="460" fill="url(#shadow)"/>
+    <path d="M-77 -465H77V-5H54V-295L-77 -430Z" fill="#361d40" opacity=".48"/>
+    <path d="M-74 -465V-6" stroke="#cf9272" stroke-width="4"/>
+    <use href="#floor" y="-439"/><use href="#floor" y="-367"/><use href="#floor" y="-295"/>
+    <use href="#floor" y="-223"/><use href="#floor" y="-151"/>
+    <path d="M-76 -447H76V-90H-76Z" fill="#292043" opacity=".43"/>
+    <use href="#lit" x="-55" y="-434"/><use href="#lit" x="23" y="-362"/>
+    <use href="#lit" x="-55" y="-290"/><use href="#lit" x="23" y="-290"/>
+    <use href="#lit" x="23" y="-146"/>
+    <path d="M-70 -456V-110L-63 -101V-14" stroke="#352439" stroke-width="7" fill="none"/>
+    <path d="M-72 -456V-110L-65 -101V-14" stroke="#d17d58" stroke-width="2" fill="none"/>
+    <path d="M-75 -431H-65M-75 -299H-65M-75 -167H-65" stroke="#39233a" stroke-width="5"/>
+    <g stroke="#211b34" fill="none">
+      <path d="M12 -303H85V-20M73 -303V-20M12 -159H85M12 -375H85V-303M73 -375V-303" stroke-width="4"/>
+      <path d="M79 -369V-22" stroke-width="12" stroke-dasharray="2 8"/>
+      <path d="M12 -394H84M12 -322H84M12 -178H84" stroke-width="3"/>
+      <path d="M13 -385H85M13 -313H85M13 -169H85" stroke-width="18" stroke-dasharray="2 8"/>
+      <path d="M18 -375L34 -362V-375M18 -303L34 -290V-303M18 -159L34 -146V-159" stroke-width="3"/>
+    </g>
+    <path d="M-82 -81H82V-70H-82Z" fill="#9e493b"/>
+    <path d="M-84 -85H84V-77H-84ZM-83 -13H83V0H-83Z" fill="#c7b9a5"/>
+    <rect x="-27" y="-64" width="54" height="64" fill="#d8c6ae"/>
+    <path d="M-21 -58H21V0H-21Z" fill="#254255"/>
+    <path stroke="#649194" stroke-width="15" d="M-10 -52V-20M10 -52V-20"/>
+    <path d="M-33 -4H33" stroke="#d3ab8d" stroke-width="8"/>
+    <path d="M-60 -42L-78 -13H-32L-50 -42M50 -42L32 -13H78L60 -42" fill="#ffac57" opacity=".32"/>
+    <circle cx="-55" cy="-46" r="23" fill="url(#glow)"/><circle cx="55" cy="-46" r="23" fill="url(#glow)"/>
+    <path d="M-55 -54v15M55 -54v15" stroke="#334655" stroke-width="11"/>
+    <path d="M-55 -52v9M55 -52v9" stroke="#ffde79" stroke-width="7"/>
+    <path d="M-78 -464H78V-451H-78" fill="#a74d3c"/>
+    <path d="M-86 -466L0 -574L86 -466Z" fill="#b46b52" stroke="#704838" stroke-width="3"/>
+    <path d="M0 -566L80 -467H57L-11 -551Z" fill="#60354a"/>
+    <path d="M-75 -478L0 -569L75 -478Z" fill="none" stroke="#663547" stroke-width="5"/>
+    <path d="M-71 -462H75V-448L-61 -455Z" fill="#432639"/>
+    <path d="M-93 -463L0 -580L93 -463" fill="none" stroke="#24374a" stroke-width="17" stroke-linejoin="round"/>
+    <path d="M-98 -468L0 -588L98 -468" fill="none" stroke="#486679" stroke-width="7" stroke-linejoin="round"/>
+    <path d="M-89 -468H89" stroke="#293b4e" stroke-width="13"/>
+    <path d="M-90 -473H90" stroke="#fff0bf" stroke-width="6"/>
+    <circle cy="-511" r="30" fill="#35213d" stroke="#df9260" stroke-width="2"/>
+    <circle cy="-511" r="24" fill="#ffdc8c" stroke="#263b4d" stroke-width="6"/>
+    <circle cy="-511" r="18" fill="none" stroke="#873f35" stroke-width="3" stroke-dasharray="1.5 7.925"/>
+    <path d="M0 -525V-511L12 -516" stroke="#263b4d" stroke-width="5" fill="none" stroke-linecap="round"/>
+  </g>
+</svg>
+<button aria-label="Вернуть камеру" title="Вернуть камеру"></button>
+<div class="balance" aria-label="Баланс 0"><span class="coin" aria-hidden="true">$</span>0</div>
+<footer aria-hidden="true"><i></i><i></i></footer>
+<script>
+  const scene = document.querySelector('#scene')
+  const world = document.querySelector('#world')
+  const pointers = new Map()
+  let x, y, scale, fit, ground
+
+  function draw() {
+    x = Math.max(0, Math.min(scene.clientWidth, x))
+    y = Math.max(ground * .55, Math.min(ground + 500 * scale, y))
+    world.setAttribute('transform', 'translate(' + x + ' ' + y + ') scale(' + scale + ')')
+  }
+
+  function reset() {
+    const top = document.querySelector('button').getBoundingClientRect().bottom
+    const bottom = document.querySelector('footer').getBoundingClientRect().top
+    fit = Math.min(scene.clientWidth / 420, (bottom - top) / 680)
+    ground = bottom - 65 * fit
+    x = scene.clientWidth / 2
+    y = ground
+    scale = fit
+    draw()
+  }
+
+  function gesture() {
+    const [a, b = a] = pointers.values()
+    return {
+      x: (a.clientX + b.clientX) / 2,
+      y: (a.clientY + b.clientY) / 2,
+      distance: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) || 1
+    }
+  }
+
+  function move(from, to, factor) {
+    const next = Math.max(fit * .75, Math.min(fit * 3, scale * factor))
+    x = to.x + (x - from.x) * next / scale
+    y = to.y + (y - from.y) * next / scale
+    scale = next
+    draw()
+  }
+
+  scene.onpointerdown = event => {
+    scene.setPointerCapture(event.pointerId)
+    pointers.set(event.pointerId, event)
+  }
+  scene.onpointermove = event => {
+    if (!pointers.has(event.pointerId)) return
+    const before = gesture()
+    pointers.set(event.pointerId, event)
+    const after = gesture()
+    move(before, after, after.distance / before.distance)
+  }
+  scene.onlostpointercapture = event => pointers.delete(event.pointerId)
+  scene.onwheel = event => {
+    event.preventDefault()
+    move(event, event, Math.exp(-event.deltaY * .0015))
+  }
+  document.querySelector('button').onclick = reset
+  window.onresize = reset
+  reset()
+</script>
+</html>
