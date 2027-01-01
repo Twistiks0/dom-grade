@@ -6,9 +6,18 @@ const ctx = canvas.getContext('2d');
 const W = 260, H = 124, step = 1 / 120;
 const ink = '#20354a';
 const materials = {
-  wood: { name: 'Дерево', hp: 100, price: 100, mass: 1, rent: 5, capacity: 4, comfort: 20, color: '#edb777' },
-  brick: { name: 'Кирпич', hp: 220, price: 300, mass: 1.55, rent: 8, capacity: 6, comfort: 40, color: '#de7655' }
+  wood: { name: 'Дерево', hp: 100, price: 100, mass: 1, rent: 5, capacity: 4, comfort: 20, color: '#edb777',
+    unlock: 0, need: [10, 25], wind: 0, quake: 10, impact: 0 },
+  brick: { name: 'Кирпич', hp: 220, price: 300, mass: 1.55, rent: 8, capacity: 6, comfort: 40, color: '#de7655',
+    unlock: 2, need: [25, 45], wind: 15, quake: 5, impact: 15 },
+  panel: { name: 'Панелька', hp: 400, price: 750, mass: 1.85, rent: 12, capacity: 8, comfort: 60, color: '#b8c8d3',
+    unlock: 6, need: [40, 60], wind: 30, quake: 25, impact: 35 },
+  monolith: { name: 'Монолит', hp: 700, price: 1800, mass: 2.1, rent: 18, capacity: 10, comfort: 80, color: '#fff0d4',
+    unlock: 12, need: [55, 80], wind: 50, quake: 50, impact: 55 },
+  smart: { name: 'Умный дом', hp: 1200, price: 4000, mass: 2.25, rent: 25, capacity: 12, comfort: 100, color: '#34546a',
+    unlock: 20, need: [70, 95], wind: 70, quake: 75, impact: 75 }
 };
+const levels = Object.keys(materials);
 const events = { wind: 'Сильный ветер', quake: 'Землетрясение', combined: 'Ветер и землетрясение', breeze: 'Слабый ветер' };
 const seasons = ['Весна', 'Лето', 'Осень', 'Зима'];
 const round = value => Math.round(value * 100) / 100;
@@ -22,8 +31,15 @@ let width, height, ground, scale, center, dirty;
 let message = '';
 let season, eventCount, streak;
 
+function difficulty() {
+  const strength = Math.min(300, 30 + Math.floor(eventCount * 1.5));
+  const combined = eventCount < 4 ? 0 : Math.min(30, 5 + eventCount);
+  return { strength, combined };
+}
+
 function resident(type) {
-  const need = type === 'wood' ? random(10, 26) : random(25, 46);
+  const [min, max] = materials[type].need;
+  const need = random(min, max + 1);
   return { hp: 100, patience: 100, need: Math.floor(need) };
 }
 
@@ -31,18 +47,20 @@ function floor(type, residents) {
   const mat = materials[type];
   function part(kind, x, y, w, h, mass, strength) {
     const initialStrength = strength * random(.7, 1.3) * mat.mass;
-    return { kind, x, y, w, h, mass, strength: initialStrength, initialStrength,
+    return { kind, type, x, y, w, h, mass, strength: initialStrength, initialStrength,
       dx: 0, v: 0, loose: false };
   }
+  const modern = type === 'monolith' || type === 'smart';
   return {
     type, mat, x: 0, v: 0, hp: mat.hp, repairs: [],
     residents: residents ?? Array.from({ length: mat.capacity / 2 }, () => resident(type)),
     parts: [
-      part('window', -86, -67, 46, 54, .7, 19),
-      part('window', -12, -60, 54, 72, .8, 24),
-      part('window', 66, -73, 44, 46, .7, 16),
-      part('balcony', -12, -34, 84, 34, 1.7, 43),
-      part('ac', 88, -27, 47, 26, 1.2, 33)
+      part('window', -86, -67, modern ? 62 : 46, modern ? 76 : 54, .7, 19),
+      part('window', -12, modern ? -63 : -60, modern ? 74 : 54, modern ? 84 : 72, .8, 24),
+      part('window', modern ? 76 : 66, -73, modern ? 72 : 44, modern ? 64 : 46, .7, 16),
+      type === 'panel' ? part('balcony', -12, -53, 84, 72, 1.7, 43) :
+        part('balcony', -12, -34, modern ? 116 : 84, 34, 1.7, 43),
+      type === 'panel' ? part('dish', 90, -29, 38, 34, .9, 29) : part('ac', 88, -27, 47, 26, 1.2, 33)
     ]
   };
 }
@@ -86,7 +104,7 @@ function stats() {
 function comfort(f) {
   let value = f.mat.comfort;
   if (f.hp < f.mat.hp * .9) value -= 10;
-  for (const p of f.parts) if (p.loose && p.kind !== 'ac') value -= 5;
+  for (const p of f.parts) if (p.loose && (p.kind === 'window' || p.kind === 'balcony')) value -= 5;
   return Math.max(0, value);
 }
 
@@ -98,7 +116,7 @@ function moveInChance(f) {
   if (!habitable(f)) return 0;
   const c = comfort(f);
   const chance = c <= 10 ? 5 : c <= 25 ? 20 : c <= 40 ? 35 : c <= 60 ? 50 : c <= 80 ? 75 : 95;
-  return Math.max(0, chance * (season === 0 ? 1.2 : 1) - vacancyPenalty());
+  return clamp(chance * (season === 0 ? 1.2 : 1) - vacancyPenalty(), 0, 100);
 }
 
 function vacancyPenalty() {
@@ -133,8 +151,12 @@ function buildCost(mat) {
   return round(mat.price * (season === 1 ? .9 : season === 3 ? 1.2 : 1));
 }
 
-function upgradeCost(f) {
-  return round((materials.brick.price - .8 * f.mat.price) * (season === 2 ? .85 : 1));
+function upgrade(f) {
+  const type = levels[levels.indexOf(f.type) + 1];
+  if (!type) return null;
+  const mat = materials[type];
+  const cost = round((mat.price - .8 * f.mat.price) * (season === 2 ? .85 : 1));
+  return { type, mat, cost };
 }
 
 // Сохраняем объём незаконченных работ в процентах цены блока.
@@ -149,6 +171,7 @@ function assessDamage(f, top) {
     if (p.kind === 'window') add('Окно', 1, p);
     if (p.kind === 'balcony') add('Балкон', 3, p);
     if (p.kind === 'ac') add('Проводка кондиционера', 5, p);
+    if (p.kind === 'dish') add('Спутниковая тарелка', 3, p);
   }
   if (f.hp < f.startHp) {
     const health = f.hp / f.mat.hp;
@@ -230,19 +253,15 @@ function refresh() {
   const f = floors[selected];
   const building = !hazard && population() > 0;
   $('shop').classList.toggle('inactive', !building || !!f || !!preview);
-  $('start').hidden = false;
-  $('back').hidden = true;
+  const { strength, combined } = difficulty();
+  $('forecast').textContent = '№ ' + (eventCount + 1) + ' · Сила ' + strength + '%';
+  $('available').textContent = 'Открыто ' + levels.filter(type => materials[type].unlock <= eventCount).length + ' из ' + levels.length;
   $('meter').hidden = !hazard;
   $('details').hidden = !building || !f;
   $('residents').hidden = !building || !f;
   $('placing').hidden = !building || !preview;
   $('lost').hidden = !!hazard || building;
   $('status').hidden = !hazard;
-  for (const [type, mat] of Object.entries(materials)) {
-    const price = buildCost(mat);
-    $(type).disabled = money < price;
-    $(type).querySelector('small').textContent = (type === 'wood' ? 'Ур. 1' : 'Ур. 2') + ' · ' + cash(price);
-  }
   if (hazard) {
     $('event').textContent = events[hazard.kind];
     $('hint').textContent = 'Идёт событие';
@@ -257,11 +276,17 @@ function refresh() {
     $('hint').textContent = 'Этаж ' + (selected + 1) + ' · ' + f.mat.name + ' · Прочность ' + Math.ceil(f.hp) + '/' + f.mat.hp;
     $('repair').textContent = cost ? 'Ремонт · ' + cash(cost) : 'Целый этаж';
     $('repair').disabled = !cost;
-    $('upgrade').hidden = f.type === 'brick';
-    $('upgrade').textContent = 'Улучшить · ' + cash(upgradeCost(f));
-    $('upgrade').disabled = money < upgradeCost(f);
+    const next = upgrade(f);
+    $('upgrade').hidden = !next;
+    if (next) {
+      const locked = eventCount < next.mat.unlock;
+      $('upgradeName').textContent = next.mat.name;
+      $('upgradeInfo').textContent = locked ? 'События ' + eventCount + '/' + next.mat.unlock : 'Улучшить · ' + cash(next.cost);
+      $('upgrade').disabled = locked || money < next.cost;
+    }
   } else {
-    $('hint').textContent = message || 'Выбери материал или нажми на этаж';
+    $('hint').textContent = message || 'Нажми на этаж для ремонта или улучшения';
+    $('risk').textContent = 'Ветер с землетрясением · ' + combined + '%';
   }
   layout();
 }
@@ -307,11 +332,7 @@ function layout() {
     btn.setAttribute('aria-label', 'Этаж ' + (i + 1) + ', ' + f.mat.name);
     if (i === selected) btn.className = 'selected';
   });
-  const add = target(floors.length, () => {
-    home(money < buildCost(materials.wood) ? 'Не хватает денег' : 'Выбери материал нового этажа');
-    $('start').hidden = true;
-    $('back').hidden = false;
-  });
+  const add = target(floors.length, openCatalog);
   add.id = 'add';
   add.setAttribute('aria-label', 'Новый этаж');
   add.innerHTML = W * scale > 160 ? '<b>+</b> Новый этаж' : '+';
@@ -323,14 +344,36 @@ document.addEventListener('pointerdown', e => {
 });
 $('cash').onclick = () => { money = round(money + 1000); refresh(); };
 $('reset').onclick = $('again').onclick = restart;
-$('back').onclick = $('cancel').onclick = $('close').onclick = () => home();
-for (const type of ['wood', 'brick']) {
-  $(type).onclick = () => {
-    preview = floor(type);
-    refresh();
-  };
+function openCatalog() {
+  home();
+  $('progress').textContent = 'Пережито событий · ' + eventCount + '  /  Бюджет ' + cash(money);
+  $('materials').replaceChildren();
+  for (const [i, type] of levels.entries()) {
+    const mat = materials[type];
+    const price = buildCost(mat);
+    const locked = eventCount < mat.unlock;
+    const button = document.createElement('button');
+    button.className = 'material';
+    button.id = 'build-' + type;
+    button.disabled = locked || money < price;
+    button.innerHTML = `<i class="sample ${type}"></i>
+      <span>Ур. ${i + 1} · ${mat.name}<small>${mat.hp} HP · ${mat.capacity} мест · ${mat.comfort}%</small>
+      <small>Доход ${cash(mat.rent)} за жильца</small></span>
+      <span>${cash(price)}<small>${locked ? 'События ' + eventCount + '/' + mat.unlock : money < price ? 'Не хватает' : 'Выбрать'}</small></span>`;
+    button.onclick = () => {
+      $('catalog').close();
+      preview = floor(type);
+      refresh();
+    };
+    $('materials').append(button);
+  }
+  $('catalog').showModal();
+  $('catalogList').scrollTop = 0;
 }
+$('build').onclick = openCatalog;
+$('cancel').onclick = $('close').onclick = () => home();
 $('place').onclick = () => {
+  if (!preview || eventCount < preview.mat.unlock || money < buildCost(preview.mat)) return;
   money = round(money - buildCost(preview.mat));
   floors.push(preview);
   home();
@@ -343,7 +386,10 @@ function replaceFloor(type, cost) {
   money = round(money - cost);
   home(old.residents.length ? 'Терпение жильцов этажа +' + bonus : 'Этаж восстановлен');
 }
-$('upgrade').onclick = () => replaceFloor('brick', upgradeCost(floors[selected]));
+$('upgrade').onclick = () => {
+  const next = upgrade(floors[selected]);
+  if (next && eventCount >= next.mat.unlock && money >= next.cost) replaceFloor(next.type, next.cost);
+};
 $('repair').onclick = () => showRepair(floors[selected]);
 for (const button of $('options').children) {
   button.onclick = () => {
@@ -353,9 +399,11 @@ for (const button of $('options').children) {
 }
 $('start').onclick = () => {
   const choice = $('choice').value;
-  const roll = Math.random();
-  const kind = choice !== 'random' ? choice : roll < .1 ? 'combined' : roll < .2 ? 'breeze' : roll < .6 ? 'wind' : 'quake';
-  hazard = { kind, t: 0, duration: random(8, 15), direction: Math.random() < .5 ? -1 : 1,
+  const { strength, combined } = difficulty();
+  const roll = Math.random() * 100;
+  const kind = choice !== 'random' ? choice : roll < combined ? 'combined' : roll < combined + 10 ? 'breeze' :
+    Math.random() < .5 ? 'wind' : 'quake';
+  hazard = { kind, strength, t: 0, duration: random(8, 15), direction: Math.random() < .5 ? -1 : 1,
     floorCount: floors.length, people: population(),
     broken: 0, deaths: 0, fine: 0, left: 0, moved: 0, arrived: 0, injured: new Set() };
   for (const f of floors) {
@@ -463,7 +511,10 @@ function finish() {
   const change = round(money - before);
   eventCount++;
   $('reportTitle').textContent = events[hazard.kind];
-  $('period').textContent = seasons[season] + ' · Событие ' + eventCount;
+  $('period').textContent = seasons[season] + ' · Событие ' + eventCount + ' · Сила ' + hazard.strength + '%';
+  const unlocked = Object.values(materials).find(mat => mat.unlock === eventCount);
+  $('unlocked').hidden = !unlocked || !payers;
+  if (unlocked) $('unlocked').textContent = 'Открыт новый уровень · ' + unlocked.name;
   $('balance').textContent = signed(change);
   $('balance').classList.toggle('negative', change < 0);
   $('budget').textContent = cash(before) + ' → ' + cash(money);
@@ -505,7 +556,7 @@ function release(f, i, p) {
   f.broken++;
   hazard.broken++;
   if (f.residents.length) {
-    if (p.kind !== 'ac') upset(f, 5);
+    if (p.kind === 'window' || p.kind === 'balcony') upset(f, 5);
     if (p.kind === 'window') injure(f, 5, 15);
     else injure(f, 10, 25);
   }
@@ -534,7 +585,7 @@ function collapse(i) {
   });
   floors.forEach((f, j) => {
     upset(f, 20);
-    f.hp -= j === i - 1 ? 35 : 5;
+    f.hp -= (j === i - 1 ? 35 : 5) * (1 - f.mat.impact / 100);
     if (j === i - 1 && f.hp > 0) injure(f, 20, 50);
   });
   stats();
@@ -557,7 +608,7 @@ function updateDebris() {
       const edge = -i * H + rail.y - rail.h / 2;
       if (!rail.loose && bottom >= edge && bottom - d.vy * step < edge &&
           Math.abs(d.x - f.x - rail.x) < (rail.w + d.w) / 2) {
-        rail.strength -= d.mass * d.vy * .05;
+        rail.strength -= d.mass * d.vy * .05 * (1 - f.mat.impact / 100);
         d.vy *= -.32;
         d.vx += Math.sign(d.x - f.x - rail.x) * 90;
       }
@@ -579,7 +630,10 @@ function simulate() {
   const breeze = hazard?.kind === 'breeze';
   const wind = hazard?.kind === 'wind' || hazard?.kind === 'combined' || breeze;
   const quake = hazard?.kind === 'quake' || hazard?.kind === 'combined';
-  const power = hazard ? clamp(Math.min(t, hazard.duration - t) * 2, 0, 1) : 0;
+  // Ограничиваем размах дома на экране, но урон продолжает расти.
+  const intensity = hazard ? hazard.strength / 100 : 0;
+  const load = Math.max(1, intensity / 1.25);
+  const power = hazard ? clamp(Math.min(t, hazard.duration - t) * 2, 0, 1) * Math.min(intensity, 1.25) : 0;
   gust = wind ? power * hazard.direction * (.62 + .38 * Math.sin(t * 4) + .27 * Math.sin(t * 11)) : 0;
   if (breeze) gust *= .12;
   const shift = quake ? power * (9 * Math.sin(15 * t) + 4 * Math.sin(24 * t)) : 0;
@@ -607,9 +661,9 @@ function simulate() {
       upset(f, 10);
       injure(f, 10, 25);
     }
-    const windLoad = Math.abs(pressure) * (f.type === 'wood' ? 1 : .85);
-    const quakeLoad = quake ? power * (f.type === 'wood' ? .9 : .95) / (1 + i * .38) : 0;
-    const damage = breeze ? 0 : windLoad * 3.8 + quakeLoad * 4.7 + Math.abs(f.strain) * .13 + shake * .75;
+    const windLoad = Math.abs(pressure) * (1 - f.mat.wind / 100);
+    const quakeLoad = quake ? power * (1 - f.mat.quake / 100) / (1 + i * .38) : 0;
+    const damage = breeze ? 0 : (windLoad * 3.8 + quakeLoad * 4.7 + Math.abs(f.strain) * .13 + shake * .75) * load;
     const hp = f.hp;
     f.hp -= damage * step;
     if (hp >= f.mat.hp * .4 && f.hp < f.mat.hp * .4) injure(f, 20, 50);
@@ -621,7 +675,7 @@ function simulate() {
       const pull = pressure * 1030 / p.mass - accel;
       p.v += (pull - 410 * p.dx - 16 * p.v) * step;
       p.dx += p.v * step;
-      p.strength -= (Math.abs(p.dx) * .8 + windLoad * 4 + quakeLoad * 1.6) * step;
+      p.strength -= (Math.abs(p.dx) * .8 + windLoad * 4 + quakeLoad * 1.6) * load * step;
       if (p.strength <= 0) release(f, i, p);
     }
   }
@@ -729,13 +783,38 @@ function background(time) {
 
 function drawPart(p) {
   const x = -p.w / 2, y = -p.h / 2;
-  if (p.kind === 'window') {
+  const smart = p.type === 'smart';
+  if (p.kind === 'window' && (smart || p.type === 'monolith')) {
+    box(x, y, p.w, p.h, smart ? '#1b627d' : '#4b8db0', 3);
+    box(x + 2, y + 2, p.w - 4, p.h * .55, smart ? '#36b7bc' : '#8ed6ed');
+    for (let j = 0; j < 3; j++) {
+      const start = x + j * p.w / 3;
+      line('#ceffff88', 5, start + 5, y + 29, start + 15, y + 8);
+      if (j) box(start - 1.5, y, 3, p.h, ink);
+    }
+    box(x, -y - 5, p.w, 5, smart ? '#83fff0' : '#ffcc83', 1.5);
+  } else if (p.kind === 'window') {
     box(x, y, p.w, p.h, '#fff5db', 2.5);
     box(x + 4, y + 4, p.w - 8, p.h - 8, '#7ac2e7', 1.6);
     line('#c4efff', 4, x + 7, y + 21, x + 17, y + 7);
     line('#c4efff', 3, 5, y + 22, 15, y + 8);
     box(-2, y + 4, 4, p.h - 8, '#fff5db', 1.3);
     box(x - 3, -y - 2, p.w + 6, 5, '#fff5db', 2);
+  } else if (p.kind === 'dish') {
+    line(ink, 5, -12, 14, 0, 14, 0, 1);
+    ctx.save();
+    ctx.rotate(.8);
+    ctx.beginPath();
+    ctx.arc(0, -6, 17, 0, Math.PI);
+    ctx.fillStyle = '#f6f7ed';
+    ctx.fill();
+    ctx.closePath();
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+    line(ink, 3, 0, -6, 0, -18);
+    circle(0, -18, 4, ink);
+    ctx.restore();
   } else if (p.kind === 'ac') {
     box(x, y, p.w, p.h, '#f3f5ef', 2.4);
     circle(-8, 0, 10, ink);
@@ -746,6 +825,16 @@ function drawPart(p) {
       box(6, n * 4 - 6, 12, 2, '#668398');
     }
     box(11, 8, 7, 2, '#eb784b');
+  } else if (p.kind === 'balcony' && (smart || p.type === 'monolith' || p.type === 'panel')) {
+    if (smart) {
+      for (let j = -48; j <= 48; j += 12) {
+        circle(j, -10, 10, '#226f63');
+        circle(j - 2, -15, 6 + j % 5, '#87d873');
+      }
+    }
+    box(x, y, p.w, p.h, smart ? '#2b97a4aa' : '#bce7f2aa', 2.5);
+    for (let j = 1; j < 4; j++) box(x + j * p.w / 4 - 1, y, 2, p.h, ink);
+    box(x - 2, -y - 9, p.w + 4, 10, smart ? '#80f5d6' : p.type === 'panel' ? '#eaf2f8' : '#cd6941', 2);
   } else if (p.kind === 'balcony') {
     box(x + 3, y, p.w - 6, p.h, '#53739455');
     for (let j = -36; j <= 36; j += 9) box(j - 1.5, y, 3, p.h, ink);
@@ -756,12 +845,35 @@ function drawPart(p) {
   }
 }
 
-function drawFloor(f, i) {
-  ctx.save();
-  ctx.translate(f.x, -i * H);
-  ctx.transform(1, 0, -(f.strain || 0) / H * .65, 1, 0, 0);
-  ctx.translate(-(f.strain || 0) * .65, 0);
-  box(-130, -124, W, H, f.mat.color, 3);
+function facade(f) {
+  if (f.type === 'panel') {
+    for (const x of [-55, 34]) {
+      box(x, -118, 5, 110, '#667e92');
+      box(x + 5, -118, 3, 110, '#eaf1f3');
+    }
+    box(-128, -41, 256, 4, '#728a9b');
+    box(-128, -37, 256, 3, '#eaf1f3');
+    for (const x of [-119, -63, 46, 116]) {
+      for (const y of [-104, -18]) circle(x, y, 2.5, '#788fa2');
+    }
+    return;
+  }
+  if (f.type === 'monolith') {
+    box(-125, -115, 77, 107, '#c96c43', 2);
+    for (let y = -101; y < -9; y += 14) box(-124, y, 75, 2, '#a34733');
+    box(-49, -112, 82, 98, '#815746', 2);
+    for (const x of [34, 118]) box(x, -114, 7, 106, '#dbad77');
+    return;
+  }
+  if (f.type === 'smart') {
+    for (const x of [-126, -52, 32, 118]) {
+      box(x, -114, 7, 106, '#152f40');
+      box(x + 2, -104, 3, 84, '#70ffda');
+    }
+    box(-128, -113, 256, 4, '#8affeb');
+    box(-128, -13, 256, 3, '#8affeb');
+    return;
+  }
   const wood = f.type === 'wood';
   for (let row = 0; row < 8; row++) {
     const y = -119 + row * 14;
@@ -776,6 +888,15 @@ function drawFloor(f, i) {
   } else {
     box(-122, -119, 8, 116, '#889eac', 2);
   }
+}
+
+function drawFloor(f, i) {
+  ctx.save();
+  ctx.translate(f.x, -i * H);
+  ctx.transform(1, 0, -(f.strain || 0) / H * .65, 1, 0, 0);
+  ctx.translate(-(f.strain || 0) * .65, 0);
+  box(-130, -124, W, H, f.mat.color, 3);
+  facade(f);
   box(-134, -124, 268, 10, '#668397', 3);
   box(-131, -114, 262, 5, '#24344833');
   box(-130, -8, 260, 8, '#667e8d', 2.5);
