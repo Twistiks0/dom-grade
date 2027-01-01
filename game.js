@@ -9,13 +9,18 @@ const materials = {
   wood: { name: 'Дерево', hp: 100, price: 100, mass: 1, rent: 5, capacity: 4, comfort: 20, color: '#edb777' },
   brick: { name: 'Кирпич', hp: 220, price: 300, mass: 1.55, rent: 8, capacity: 6, comfort: 40, color: '#de7655' }
 };
-const events = { wind: 'Сильный ветер', quake: 'Землетрясение' };
+const events = { wind: 'Сильный ветер', quake: 'Землетрясение', combined: 'Ветер и землетрясение', breeze: 'Слабый ветер' };
+const seasons = ['Весна', 'Лето', 'Осень', 'Зима'];
+const round = value => Math.round(value * 100) / 100;
+const cash = value => (round(value) || 0).toLocaleString('ru-RU') + ' $';
+const signed = value => (value > 0 ? '+' : '') + cash(value);
 const random = (a, b) => a + Math.random() * (b - a);
 const clamp = (x, min, max) => Math.max(min, Math.min(max, x));
 
 let floors, debris, money, selected, preview, hazard, recentDeaths, base, baseV, gust;
 let width, height, ground, scale, center, dirty;
 let message = '';
+let season, eventCount, streak;
 
 function resident(type) {
   const need = type === 'wood' ? random(10, 26) : random(25, 46);
@@ -25,11 +30,12 @@ function resident(type) {
 function floor(type, residents) {
   const mat = materials[type];
   function part(kind, x, y, w, h, mass, strength) {
-    return { kind, x, y, w, h, mass, strength: strength * random(.7, 1.3) * mat.mass,
+    const initialStrength = strength * random(.7, 1.3) * mat.mass;
+    return { kind, x, y, w, h, mass, strength: initialStrength, initialStrength,
       dx: 0, v: 0, loose: false };
   }
   return {
-    type, mat, x: 0, v: 0, hp: mat.hp,
+    type, mat, x: 0, v: 0, hp: mat.hp, repairs: [],
     residents: residents ?? Array.from({ length: mat.capacity / 2 }, () => resident(type)),
     parts: [
       part('window', -86, -67, 46, 54, .7, 19),
@@ -45,6 +51,8 @@ function restart() {
   floors = [floor('wood')];
   debris = [];
   money = 500;
+  season = Math.floor(Math.random() * seasons.length);
+  eventCount = streak = 0;
   base = baseV = gust = 0;
   recentDeaths = [0, 0];
   hazard = null;
@@ -69,7 +77,8 @@ function population() {
 }
 
 function stats() {
-  $('money').textContent = money + ' $';
+  $('money').textContent = cash(money);
+  $('season').textContent = seasons[season] + ' · ' + (eventCount % 2 + 1) + '/2';
   $('count').textContent = floors.length;
   $('people').textContent = population();
 }
@@ -89,7 +98,11 @@ function moveInChance(f) {
   if (!habitable(f)) return 0;
   const c = comfort(f);
   const chance = c <= 10 ? 5 : c <= 25 ? 20 : c <= 40 ? 35 : c <= 60 ? 50 : c <= 80 ? 75 : 95;
-  return Math.max(0, chance - Math.min(50, (recentDeaths[0] + recentDeaths[1]) * 5));
+  return Math.max(0, chance * (season === 0 ? 1.2 : 1) - vacancyPenalty());
+}
+
+function vacancyPenalty() {
+  return Math.min(50, (recentDeaths[0] + recentDeaths[1]) * 5);
 }
 
 const healthStates = [
@@ -116,10 +129,100 @@ function showResidents(f) {
   }).join('');
 }
 
+function buildCost(mat) {
+  return round(mat.price * (season === 1 ? .9 : season === 3 ? 1.2 : 1));
+}
+
+function upgradeCost(f) {
+  return round((materials.brick.price - .8 * f.mat.price) * (season === 2 ? .85 : 1));
+}
+
+// Сохраняем объём незаконченных работ в процентах цены блока.
+function assessDamage(f, top) {
+  function add(name, rate, part) {
+    if (!f.repairs.some(job => job.name === name && job.part === part)) {
+      f.repairs.push({ name, rate, part });
+    }
+  }
+  for (const p of f.parts) {
+    if (!p.loose) continue;
+    if (p.kind === 'window') add('Окно', 1, p);
+    if (p.kind === 'balcony') add('Балкон', 3, p);
+    if (p.kind === 'ac') add('Проводка кондиционера', 5, p);
+  }
+  if (f.hp < f.startHp) {
+    const health = f.hp / f.mat.hp;
+    add('Покраска', 2);
+    if (health < .9) add('Трещина у окна', 3);
+    if (health < .7) add('Трещина на фасаде', 3);
+    if (health < .4) add('Трещина у основания', 3);
+    if (health < .4) add('Часть стены', 10);
+    if (top && health < .7) add('Крыша', 15);
+    if (health < .5) add('Несущая конструкция', 25);
+  }
+  f.repairs.sort((a, b) => a.rate - b.rate);
+}
+
+function repairRate(f) {
+  return f.repairs.reduce((sum, job) => sum + job.rate, 0);
+}
+
+function repairUnit(f) {
+  return f.mat.price / 100 * (season === 0 ? .85 : season === 3 ? 1.25 : 1);
+}
+
 function repairCost(f) {
-  let damage = .25 * (1 - f.hp / f.mat.hp);
-  for (const p of f.parts) if (p.loose) damage += p.kind === 'window' ? .01 : .03;
-  return Math.ceil(f.mat.price * damage);
+  return round(Math.min(f.mat.price * .7, repairRate(f) * repairUnit(f)));
+}
+
+function lineItem(label, value) {
+  return '<div class="item"><span>' + label + '</span><b>' + value + '</b></div>';
+}
+
+function showRepair(f) {
+  const cost = repairCost(f);
+  const rate = repairRate(f);
+  $('repairTitle').textContent = 'Ремонт · Этаж ' + (selected + 1);
+  let total = 0;
+  $('estimate').innerHTML = f.repairs.map(job => {
+    const before = round(total);
+    total += cost * job.rate / rate;
+    return lineItem(job.name, cash(round(total) - before));
+  }).join('');
+  $('repairNote').textContent = seasons[season] + (season === 0 ? ' −15%' : season === 3 ? ' +25%' : '') +
+    ' · Лимит ' + cash(f.mat.price * .7) + ' · Бюджет ' + cash(money);
+  for (const button of $('options').children) {
+    const price = round(cost / Number(button.value));
+    button.querySelector('small').textContent = cash(price);
+    button.disabled = !price || price > money || (button.value !== '1' && price === cost);
+  }
+  $('work').showModal();
+}
+
+function repair(f, divisor) {
+  const cost = repairCost(f);
+  const price = round(cost / divisor);
+  if (!price || price > money) return;
+  if (divisor === 1) return replaceFloor(f.type, cost);
+  const fraction = price / cost;
+  f.hp += (f.mat.hp - f.hp) * fraction;
+  // Сначала возвращаем дешёвые детали. Оплаченная часть следующей работы не пропадает.
+  let work = repairRate(f) * fraction;
+  while (f.repairs.length && work >= f.repairs[0].rate - 1e-8) {
+    const job = f.repairs.shift();
+    work -= job.rate;
+    if (job.part) {
+      const part = job.part;
+      part.loose = false;
+      part.dx = part.v = 0;
+      part.strength = part.initialStrength;
+    }
+  }
+  f.repairs[0].rate -= work;
+  const scale = (cost - price) / (repairRate(f) * repairUnit(f));
+  for (const job of f.repairs) job.rate *= scale;
+  money = round(money - price);
+  refresh();
 }
 
 function refresh() {
@@ -135,24 +238,28 @@ function refresh() {
   $('placing').hidden = !building || !preview;
   $('lost').hidden = !!hazard || building;
   $('status').hidden = !hazard;
-  $('wood').disabled = money < 100;
-  $('brick').disabled = money < 300;
+  for (const [type, mat] of Object.entries(materials)) {
+    const price = buildCost(mat);
+    $(type).disabled = money < price;
+    $(type).querySelector('small').textContent = (type === 'wood' ? 'Ур. 1' : 'Ур. 2') + ' · ' + cash(price);
+  }
   if (hazard) {
     $('event').textContent = events[hazard.kind];
     $('hint').textContent = 'Идёт событие';
   } else if (!building) {
     $('hint').textContent = (floors.length ? 'В доме не осталось жителей' : 'Дом обрушился') + '\n' + message;
   } else if (preview) {
-    $('place').textContent = 'Поставить · ' + preview.mat.price + ' $';
+    $('place').textContent = 'Поставить · ' + cash(buildCost(preview.mat));
     $('hint').textContent = 'Этаж ' + (floors.length + 1) + ' · ' + preview.mat.name + ' · Жители ' + preview.residents.length + '/' + preview.mat.capacity;
   } else if (f) {
     showResidents(f);
     const cost = repairCost(f);
     $('hint').textContent = 'Этаж ' + (selected + 1) + ' · ' + f.mat.name + ' · Прочность ' + Math.ceil(f.hp) + '/' + f.mat.hp;
-    $('repair').textContent = cost ? 'Ремонт · ' + cost + ' $' : 'Целый этаж';
-    $('repair').disabled = !cost || money < cost;
+    $('repair').textContent = cost ? 'Ремонт · ' + cash(cost) : 'Целый этаж';
+    $('repair').disabled = !cost;
     $('upgrade').hidden = f.type === 'brick';
-    $('upgrade').disabled = money < 220;
+    $('upgrade').textContent = 'Улучшить · ' + cash(upgradeCost(f));
+    $('upgrade').disabled = money < upgradeCost(f);
   } else {
     $('hint').textContent = message || 'Выбери материал или нажми на этаж';
   }
@@ -201,7 +308,7 @@ function layout() {
     if (i === selected) btn.className = 'selected';
   });
   const add = target(floors.length, () => {
-    home(money < 100 ? 'Не хватает денег' : 'Выбери материал нового этажа');
+    home(money < buildCost(materials.wood) ? 'Не хватает денег' : 'Выбери материал нового этажа');
     $('start').hidden = true;
     $('back').hidden = false;
   });
@@ -214,7 +321,7 @@ $('debug').onclick = () => toggleDebug($('panel').hidden);
 document.addEventListener('pointerdown', e => {
   if (!e.target.closest('#debug, #panel')) toggleDebug(false);
 });
-$('cash').onclick = () => { money += 1000; refresh(); };
+$('cash').onclick = () => { money = round(money + 1000); refresh(); };
 $('reset').onclick = $('again').onclick = restart;
 $('back').onclick = $('cancel').onclick = $('close').onclick = () => home();
 for (const type of ['wood', 'brick']) {
@@ -224,7 +331,7 @@ for (const type of ['wood', 'brick']) {
   };
 }
 $('place').onclick = () => {
-  money -= preview.mat.price;
+  money = round(money - buildCost(preview.mat));
   floors.push(preview);
   home();
 };
@@ -233,18 +340,27 @@ function replaceFloor(type, cost) {
   const bonus = type === old.type ? 20 : 30;
   for (const r of old.residents) r.patience = Math.min(100, r.patience + bonus);
   floors[selected] = floor(type, old.residents);
-  money -= cost;
+  money = round(money - cost);
   home(old.residents.length ? 'Терпение жильцов этажа +' + bonus : 'Этаж восстановлен');
 }
-$('upgrade').onclick = () => replaceFloor('brick', 220);
-$('repair').onclick = () => replaceFloor(floors[selected].type, repairCost(floors[selected]));
+$('upgrade').onclick = () => replaceFloor('brick', upgradeCost(floors[selected]));
+$('repair').onclick = () => showRepair(floors[selected]);
+for (const button of $('options').children) {
+  button.onclick = () => {
+    $('work').close();
+    repair(floors[selected], Number(button.value));
+  };
+}
 $('start').onclick = () => {
   const choice = $('choice').value;
-  const kind = choice === 'random' ? (Math.random() < .5 ? 'wind' : 'quake') : choice;
+  const roll = Math.random();
+  const kind = choice !== 'random' ? choice : roll < .1 ? 'combined' : roll < .2 ? 'breeze' : roll < .6 ? 'wind' : 'quake';
   hazard = { kind, t: 0, duration: random(8, 15), direction: Math.random() < .5 ? -1 : 1,
+    floorCount: floors.length, people: population(),
     broken: 0, deaths: 0, fine: 0, left: 0, moved: 0, arrived: 0, injured: new Set() };
   for (const f of floors) {
     f.startHp = f.hp;
+    f.broken = 0;
     f.shaken = false;
   }
   debris = [];
@@ -279,7 +395,7 @@ function settleResidents() {
     const c = comfort(f);
     f.residents = f.residents.filter(r => {
       const gap = Math.trunc((c - r.need) / 10);
-      const bonus = f.hp === f.startHp ? 10 : 0;
+      const bonus = f.hp === f.startHp && !f.broken ? 10 : 0;
       if (r.patience) r.patience = clamp(r.patience + gap * (gap < 0 ? 5 : 3) + bonus, 0, 100);
       if (!r.patience) hazard.left++;
       return r.patience > 0;
@@ -295,15 +411,19 @@ function settleResidents() {
       hazard.moved++;
     } else hazard.left++;
   }
-  let income = -hazard.fine;
-  const occupied = population() > 0;
-  for (const f of floors) {
-    income -= f.mat.price / 100;
+  const payers = population();
+  const payments = [];
+  let upkeep = 0;
+  for (const [i, f] of floors.entries()) {
+    assessDamage(f, i === floors.length - 1);
+    upkeep += f.mat.price / 100;
+    let rent = 0;
     for (const r of f.residents) {
-      income += f.mat.rent * healthState(r).rate - 1;
+      rent += f.mat.rent * healthState(r).rate;
       r.hp = Math.min(100, r.hp + 15);
     }
-    if (!occupied) continue;
+    payments.push({ people: f.residents.length, rent: round(rent) });
+    if (!payers) continue;
     const chance = moveInChance(f);
     for (let slot = f.residents.length; slot < f.mat.capacity; slot++) {
       if (Math.random() * 100 >= chance) continue;
@@ -312,26 +432,77 @@ function settleResidents() {
     }
   }
   recentDeaths = [recentDeaths[1], hazard.deaths];
-  return income;
+  return { payments, payers, upkeep };
 }
 
 function finish() {
-  const income = settleResidents();
-  const change = Math.max(-money, Math.round(income));
-  money += change;
-  const balance = (change >= 0 ? '+' : '') + change + ' $';
-  const moves = 'Заселились ' + hazard.arrived + ' · Съехали ' + hazard.left +
-    (hazard.moved ? ' · Переселились ' + hazard.moved : '');
-  const result = 'Оторвано ' + hazard.broken + ' · Ранены ' + hazard.injured.size +
-    ' · Погибли ' + hazard.deaths + ' · ' + balance + '\n' + moves +
-    (hazard.fine ? ' · Штраф ' + hazard.fine + ' $' : '');
+  const { payments, payers, upkeep } = settleResidents();
+  const fallen = hazard.floorCount - floors.length;
+  const damaged = floors.filter(f => f.hp < f.startHp || f.broken).length;
+  streak = fallen || damaged ? 0 : streak + 1;
+  const bonuses = [
+    ['Без погибших', hazard.deaths ? 0 : 10],
+    ['Без выселений', hazard.left ? 0 : 5],
+    ['Без новых повреждений', streak ? 25 : 0],
+    ['Серия без повреждений · ' + streak, clamp((streak - 1) * 5, 0, 25)],
+    ['Комбинированная катастрофа', hazard.kind === 'combined' && payers ? 20 : 0]
+  ];
+  const rent = round(payments.reduce((sum, p) => sum + p.rent, 0));
+  const summer = season === 1;
+  const winter = season === 3;
+  const income = round(rent * (summer ? 1.2 : 1));
+  const percent = bonuses.reduce((sum, [, rate]) => sum + rate, 0);
+  const bonus = round(income * percent / 100);
+  const electricity = round(payers * (summer ? 1.25 : winter ? 1.4 : 1));
+  const heating = winter ? payers : 0;
+  const lift = floors.length > 1 ? floors.length * 2 : 0;
+  const expenses = round(upkeep + electricity + heating + lift);
+  const net = round(income + bonus - expenses - hazard.fine);
+  const before = money;
+  money = Math.max(0, round(before + net));
+  const change = round(money - before);
+  eventCount++;
+  $('reportTitle').textContent = events[hazard.kind];
+  $('period').textContent = seasons[season] + ' · Событие ' + eventCount;
+  $('balance').textContent = signed(change);
+  $('balance').classList.toggle('negative', change < 0);
+  $('budget').textContent = cash(before) + ' → ' + cash(money);
+  $('outcome').innerHTML =
+    lineItem('Жители', hazard.people + ' → ' + population()) +
+    lineItem('Ранены / погибли', hazard.injured.size + ' / ' + hazard.deaths) +
+    lineItem('Съехали / переехали / въехали', hazard.left + ' / ' + hazard.moved + ' / ' + hazard.arrived) +
+    lineItem('Этажи с новым уроном / рухнули', damaged + ' / ' + fallen) +
+    lineItem('Сорвано деталей', hazard.broken) +
+    (vacancyPenalty() ? lineItem('Заселение в следующем событии', '−' + vacancyPenalty() + ' п. п.') : '');
+  $('ledger').innerHTML =
+    lineItem('Платежи жильцов', signed(rent)) +
+    (summer ? lineItem('Летняя надбавка · 20%', signed(round(income - rent))) : '') +
+    lineItem('Бонусы · ' + percent + '%', signed(bonus)) +
+    lineItem('Содержание дома', signed(-expenses)) +
+    lineItem('Штраф за гибель', signed(-hazard.fine)) +
+    (net < -before ? lineItem('Сверх бюджета не списано', cash(-before - net)) : '');
+  $('breakdown').innerHTML =
+    '<h3>Платежи до лечения</h3>' +
+    payments.map((p, i) => lineItem('Этаж ' + (i + 1) + ' · ' + p.people + ' чел.', cash(p.rent))).join('') +
+    '<h3>Бонусы от ' + cash(income) + '</h3>' +
+    bonuses.map(([name, rate]) => lineItem(name, rate ? '+' + rate + '%' : '—')).join('') +
+    '<h3>Расходы</h3>' +
+    lineItem('Этажи · 1% стоимости', cash(upkeep)) +
+    lineItem('Электричество' + (summer ? ' +25%' : winter ? ' +40%' : ''), cash(electricity)) +
+    lineItem('Отопление', cash(heating)) +
+    lineItem('Лифт', cash(lift));
+  if (eventCount % 2 === 0) season = (season + 1) % seasons.length;
   hazard = null;
-  home(result);
+  home('Итог события · ' + signed(change));
+  $('audit').open = false;
+  $('report').showModal();
+  $('summary').scrollTop = 0;
 }
 
 // Координаты в системе дома. Начало на фундаменте, ось Y направлена вниз.
 function release(f, i, p) {
   p.loose = true;
+  f.broken++;
   hazard.broken++;
   if (f.residents.length) {
     if (p.kind !== 'ac') upset(f, 5);
@@ -405,10 +576,12 @@ function updateDebris() {
 
 function simulate() {
   const t = hazard ? hazard.t += step : 0;
-  const wind = hazard?.kind === 'wind';
-  const quake = hazard?.kind === 'quake';
+  const breeze = hazard?.kind === 'breeze';
+  const wind = hazard?.kind === 'wind' || hazard?.kind === 'combined' || breeze;
+  const quake = hazard?.kind === 'quake' || hazard?.kind === 'combined';
   const power = hazard ? clamp(Math.min(t, hazard.duration - t) * 2, 0, 1) : 0;
   gust = wind ? power * hazard.direction * (.62 + .38 * Math.sin(t * 4) + .27 * Math.sin(t * 11)) : 0;
+  if (breeze) gust *= .12;
   const shift = quake ? power * (9 * Math.sin(15 * t) + 4 * Math.sin(24 * t)) : 0;
   baseV = (shift - base) / step;
   base = shift;
@@ -434,9 +607,9 @@ function simulate() {
       upset(f, 10);
       injure(f, 10, 25);
     }
-    const load = wind ? Math.abs(pressure) * (f.type === 'wood' ? 1 : .85)
-      : power * (f.type === 'wood' ? .9 : .95) / (1 + i * .38);
-    const damage = load * (wind ? 3.8 : 4.7) + Math.abs(f.strain) * .13 + shake * .75;
+    const windLoad = Math.abs(pressure) * (f.type === 'wood' ? 1 : .85);
+    const quakeLoad = quake ? power * (f.type === 'wood' ? .9 : .95) / (1 + i * .38) : 0;
+    const damage = breeze ? 0 : windLoad * 3.8 + quakeLoad * 4.7 + Math.abs(f.strain) * .13 + shake * .75;
     const hp = f.hp;
     f.hp -= damage * step;
     if (hp >= f.mat.hp * .4 && f.hp < f.mat.hp * .4) injure(f, 20, 50);
@@ -448,7 +621,7 @@ function simulate() {
       const pull = pressure * 1030 / p.mass - accel;
       p.v += (pull - 410 * p.dx - 16 * p.v) * step;
       p.dx += p.v * step;
-      p.strength -= (Math.abs(p.dx) * .8 + load * (wind ? 4 : 1.6)) * step;
+      p.strength -= (Math.abs(p.dx) * .8 + windLoad * 4 + quakeLoad * 1.6) * step;
       if (p.strength <= 0) release(f, i, p);
     }
   }

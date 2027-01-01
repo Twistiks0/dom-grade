@@ -30,6 +30,44 @@
     .stats { border: 2px solid; background: white; border-radius: 12px; height: 46px; gap: 0; box-shadow: 0 3px var(--ink) }
     .stats span { padding: 0 17px; font-size: 18px; white-space: nowrap; gap: 7px }
     .stats span + span { border-left: 2px solid #dfe8ee }
+    #season { display: block; font-size: 11px; color: #48607a }
+    dialog {
+      color: var(--ink); width: min(400px, 100% - 24px); padding: 0;
+      border: 2px solid; border-radius: 18px; box-shadow: 0 5px var(--ink);
+      max-height: calc(100% - 36px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+      font-size: 14px; font-variant-numeric: tabular-nums
+    }
+    dialog[open] { display: flex; flex-direction: column }
+    dialog::backdrop { background: #14273988 }
+    dialog section { padding: 16px 18px 4px; overflow: auto; overscroll-behavior: contain }
+    dialog form { padding: 12px 16px 16px }
+    dialog h2 { font-size: 21px; margin: 3px 0 12px }
+    dialog h3 { margin: 14px 0 5px; font-size: 14px; color: #295f91 }
+    dialog p, #period { font-size: 13px; color: #48607a; margin: 10px 0 0 }
+    dialog form button { width: 100%; background: var(--orange) }
+    .item { display: flex; justify-content: space-between; gap: 8px; padding: 4px 0; font-weight: normal }
+    .item b { white-space: nowrap }
+    #ledger, #outcome { padding: 8px 0; border-bottom: 1px solid #c9d9e7 }
+    #total { background: #eef6fd; padding: 10px 12px; align-items: center; border-radius: 10px }
+    #balance { font-size: 21px; color: #17613e }
+    #balance.negative { color: #a93520 }
+    #budget { font-weight: bold; font-size: 13px }
+    summary { color: #295f91; cursor: pointer; padding: 14px 0 8px }
+    #options { display: flex; gap: 8px; padding: 12px 0 6px }
+    #options button { flex: 1; padding: 9px 2px; flex-direction: column; gap: 4px; background: #eef6fd }
+    #options button:last-child { background: #9ee7b2 }
+    #options small { font-size: 13px }
+    @media (max-width: 370px) {
+      dialog { font-size: 13px }
+      dialog section { padding: 12px 10px 4px }
+      #total { flex-wrap: wrap }
+      .stats span:first-child svg { display: none }
+    }
+    @media (max-height: 510px) {
+      dialog { width: min(520px, 100% - 24px) }
+      dialog section { padding-top: 10px }
+      dialog form { padding: 6px 16px 10px }
+    }
     #debug { background: #f9fcff; min-height: 46px }
     #residents {
       position: absolute; top: calc(max(18px, env(safe-area-inset-top)) + 60px); left: var(--edge);
@@ -140,7 +178,7 @@
       </svg>Домград
     </div>
     <div class="stats">
-      <span title="Бюджет"><svg viewBox="0 0 24 24"><rect x="1" y="5" width="22" height="14" rx="3" fill="#80df98"/><circle cx="12" cy="12" r="3"/><path d="M5 12h.2M19 12h.2"/></svg><b id="money"></b></span>
+      <span title="Бюджет"><svg viewBox="0 0 24 24"><rect x="1" y="5" width="22" height="14" rx="3" fill="#80df98"/><circle cx="12" cy="12" r="3"/><path d="M5 12h.2M19 12h.2"/></svg><b><b id="money"></b><small id="season"></small></b></span>
       <span title="Этажи"><svg viewBox="0 0 24 24"><path d="M2 7l10-5 10 5-10 5z" fill="#95cdfb"/><path d="M2 12l10 5 10-5M2 17l10 5 10-5"/></svg><b id="count"></b></span>
       <span title="Жители"><svg viewBox="0 0 24 24"><circle cx="9" cy="7" r="4" fill="#ffc888"/><path d="M2 21v-2a7 6 0 0 1 14 0v2z" fill="#ffc888"/><path d="M16 4a4 4 0 0 1 0 7m2 3q5 1 4 7"/></svg><b id="people"></b></span>
     </div>
@@ -182,12 +220,43 @@
         <option value="random">Случайное</option>
         <option value="wind">Сильный ветер</option>
         <option value="quake">Землетрясение</option>
+        <option value="combined">Ветер и землетрясение</option>
+        <option value="breeze">Слабый ветер</option>
       </select>
     </label>
     <button id="cash">+ 1 000 $</button>
     <button id="reset">Начать заново</button>
   </aside>
 </main>
+<dialog id="work" aria-labelledby="repairTitle">
+  <section>
+    <h2 id="repairTitle"></h2>
+    <div id="estimate"></div>
+    <p id="repairNote"></p>
+    <h3>Сколько починить?</h3>
+    <div id="options">
+      <button value="3">Треть<small></small></button>
+      <button value="2">Половину<small></small></button>
+      <button value="1">Всё<small></small></button>
+    </div>
+    <p>Сначала чиним дешёвые детали. Полный ремонт даёт +20 к терпению жильцов.</p>
+  </section>
+  <form method="dialog"><button>Назад</button></form>
+</dialog>
+<dialog id="report" aria-labelledby="reportTitle">
+  <section id="summary">
+    <small id="period"></small>
+    <h2 id="reportTitle"></h2>
+    <div id="total" class="item"><b id="balance"></b><span id="budget"></span></div>
+    <div id="ledger"></div>
+    <div id="outcome"></div>
+    <details id="audit">
+      <summary>Платежи, бонусы и расходы</summary>
+      <div id="breakdown"></div>
+    </details>
+  </section>
+  <form method="dialog"><button autofocus>Продолжить</button></form>
+</dialog>
 <script src="game.js"></script>
 </body>
 </html>
