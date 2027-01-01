@@ -7,18 +7,31 @@ const W = 260, H = 124, step = 1 / 120;
 const ink = '#20354a';
 const materials = {
   wood: { name: 'Дерево', hp: 100, price: 100, mass: 1, rent: 5, capacity: 4, comfort: 20, color: '#edb777',
-    unlock: 0, need: [10, 25], wind: 0, quake: 10, impact: 0 },
+    unlock: 0, need: [10, 25], wind: 0, quake: 10, impact: 0, rain: 0, fire: 0, flood: 0, frost: 5 },
   brick: { name: 'Кирпич', hp: 220, price: 300, mass: 1.55, rent: 8, capacity: 6, comfort: 40, color: '#de7655',
-    unlock: 2, need: [25, 45], wind: 15, quake: 5, impact: 15 },
+    unlock: 2, need: [25, 45], wind: 15, quake: 5, impact: 15, rain: 20, fire: 45, flood: 15, frost: 25 },
   panel: { name: 'Панелька', hp: 400, price: 750, mass: 1.85, rent: 12, capacity: 8, comfort: 60, color: '#b8c8d3',
-    unlock: 6, need: [40, 60], wind: 30, quake: 25, impact: 35 },
+    unlock: 6, need: [40, 60], wind: 30, quake: 25, impact: 35, rain: 40, fire: 60, flood: 30, frost: 45 },
   monolith: { name: 'Монолит', hp: 700, price: 1800, mass: 2.1, rent: 18, capacity: 10, comfort: 80, color: '#fff0d4',
-    unlock: 12, need: [55, 80], wind: 50, quake: 50, impact: 55 },
+    unlock: 12, need: [55, 80], wind: 50, quake: 50, impact: 55, rain: 65, fire: 70, flood: 60, frost: 70 },
   smart: { name: 'Умный дом', hp: 1200, price: 4000, mass: 2.25, rent: 25, capacity: 12, comfort: 100, color: '#34546a',
-    unlock: 20, need: [70, 95], wind: 70, quake: 75, impact: 75 }
+    unlock: 20, need: [70, 95], wind: 70, quake: 75, impact: 75, rain: 90, fire: 85, flood: 80, frost: 90 }
 };
 const levels = Object.keys(materials);
-const events = { wind: 'Сильный ветер', quake: 'Землетрясение', combined: 'Ветер и землетрясение', breeze: 'Слабый ветер' };
+const events = {
+  wind: 'Сильный ветер', quake: 'Землетрясение', rain: 'Сильный дождь', hail: 'Град',
+  flood: 'Наводнение', tornado: 'Торнадо', lightning: 'Молния', fire: 'Пожар', frost: 'Мороз',
+  snow: 'Снегопад', heat: 'Аномальная жара', slide: 'Оползень', acid: 'Кислотный дождь',
+  sand: 'Песчаная буря', drought: 'Засуха'
+};
+const pairs = {
+  'wind+quake': 'Ветер и землетрясение', 'rain+lightning': 'Гроза',
+  'wind+rain': 'Ураган', 'wind+snow': 'Метель', 'rain+frost': 'Ледяной дождь'
+};
+const frequent = [
+  ['rain', 'flood', 'lightning', 'slide'], ['heat', 'fire', 'drought', 'tornado', 'lightning'],
+  ['wind', 'rain', 'hail'], ['snow', 'frost', 'wind']
+];
 const seasons = ['Весна', 'Лето', 'Осень', 'Зима'];
 const round = value => Math.round(value * 100) / 100;
 const cash = value => (round(value) || 0).toLocaleString('ru-RU') + ' $';
@@ -30,6 +43,32 @@ let floors, debris, money, selected, preview, hazard, recentDeaths, base, baseV,
 let width, height, ground, scale, center, dirty;
 let message = '';
 let season, eventCount, streak;
+let snow, tilt, rod;
+
+const active = kind => hazard?.kinds.includes(kind);
+const pick = list => list[Math.floor(Math.random() * list.length)];
+
+function chooseEvents() {
+  const first = $('choice').value;
+  if (first.includes('+')) return first.split('+');
+  if (first === 'breeze') return [first];
+  if (first !== 'random') return [first, $('second').value].filter(Boolean);
+  const roll = Math.random() * 100;
+  const { combined } = difficulty();
+  if (roll >= combined && roll < combined + 10) return ['breeze'];
+  const pool = [...Object.keys(events), ...frequent[season], ...frequent[season]];
+  const kind = pick(pool);
+  if (roll >= combined) return [kind];
+  const seasonal = [['rain+lightning'], ['rain+lightning'], ['wind+rain'], ['wind+snow', 'rain+frost']];
+  if (Math.random() < .35) return pick(seasonal[season]).split('+');
+  return [kind, pick(pool.filter(other => other !== kind))];
+}
+
+function eventName(kinds) {
+  if (kinds[0] === 'breeze') return 'Слабый ветер';
+  return pairs[kinds.join('+')] || pairs[kinds.slice().reverse().join('+')] ||
+    kinds.map(kind => events[kind]).join(' + ');
+}
 
 function difficulty() {
   const strength = Math.min(300, 30 + Math.floor(eventCount * 1.5));
@@ -52,7 +91,8 @@ function floor(type, residents) {
   }
   const modern = type === 'monolith' || type === 'smart';
   return {
-    type, mat, x: 0, v: 0, hp: mat.hp, repairs: [],
+    type, mat, x: 0, v: 0, hp: mat.hp, repairs: [], wet: 0, burning: 0,
+    flooded: false, scorched: false, blackout: false, clogged: false, roof: false,
     residents: residents ?? Array.from({ length: mat.capacity / 2 }, () => resident(type)),
     parts: [
       part('window', -86, -67, modern ? 62 : 46, modern ? 76 : 54, .7, 19),
@@ -72,6 +112,8 @@ function restart() {
   season = Math.floor(Math.random() * seasons.length);
   eventCount = streak = 0;
   base = baseV = gust = 0;
+  snow = tilt = 0;
+  rod = false;
   recentDeaths = [0, 0];
   hazard = null;
   toggleDebug(false);
@@ -101,8 +143,18 @@ function stats() {
   $('people').textContent = population();
 }
 
+function cooling(f) {
+  return !f.blackout && !f.clogged && f.parts.some(p => p.kind === 'ac' && !p.loose);
+}
+
 function comfort(f) {
   let value = f.mat.comfort;
+  if (f.flooded) value -= 30;
+  if (f.scorched) value -= 15;
+  if (f.blackout) value -= 10;
+  if (f.clogged) value -= 15;
+  if (f.roof && f === floors.at(-1)) value -= 15;
+  if (active('heat') && !cooling(f)) value -= 15;
   if (f.hp < f.mat.hp * .9) value -= 10;
   for (const p of f.parts) if (p.loose && (p.kind === 'window' || p.kind === 'balcony')) value -= 5;
   return Math.max(0, value);
@@ -135,6 +187,14 @@ function healthState(r) {
 }
 
 function showResidents(f) {
+  const top = f === floors.at(-1);
+  const states = [f.flooded ? 'Затопление' : f.wet && 'Сырость', f.scorched && 'Следы пожара',
+    f.blackout && 'Нет электричества и дохода', f.clogged && 'Забита вентиляция', top && f.roof && 'Течёт крыша',
+    top && snow > 0 && 'Снег на крыше', f === floors[0] && tilt && 'Просадка фундамента'];
+  $('effects').textContent = states.filter(Boolean).join(' · ');
+  $('rod').hidden = !top;
+  $('rod').disabled = rod || money < 50;
+  $('rod').textContent = rod ? 'Громоотвод установлен' : 'Громоотвод · 95% защиты · 50 $';
   const full = f.residents.length === f.mat.capacity;
   const chance = !habitable(f) ? 'Нужен ремонт' : full ? 'Мест нет' : 'Заселение ' + moveInChance(f) + '%';
   $('occupancy').textContent = 'Жители ' + f.residents.length + '/' + f.mat.capacity;
@@ -161,9 +221,9 @@ function upgrade(f) {
 
 // Сохраняем объём незаконченных работ в процентах цены блока.
 function assessDamage(f, top) {
-  function add(name, rate, part) {
+  function add(name, rate, part, effect) {
     if (!f.repairs.some(job => job.name === name && job.part === part)) {
-      f.repairs.push({ name, rate, part });
+      f.repairs.push({ name, rate, part, effect });
     }
   }
   for (const p of f.parts) {
@@ -180,9 +240,14 @@ function assessDamage(f, top) {
     if (health < .7) add('Трещина на фасаде', 3);
     if (health < .4) add('Трещина у основания', 3);
     if (health < .4) add('Часть стены', 10);
-    if (top && health < .7) add('Крыша', 15);
+    if (top && health < .7) f.roof = true;
     if (health < .5) add('Несущая конструкция', 25);
   }
+  if (f.roof) add('Крыша', 15, null, 'roof');
+  if (f.scorched) add('Следы пожара', 2, null, 'scorched');
+  if (f.blackout) add('Электропроводка', 5, null, 'blackout');
+  if (f.clogged) add('Чистка вентиляции', 2, null, 'clogged');
+  if (f === floors[0] && tilt) add('Выравнивание фундамента', 10, null, 'tilt');
   f.repairs.sort((a, b) => a.rate - b.rate);
 }
 
@@ -234,6 +299,8 @@ function repair(f, divisor) {
   while (f.repairs.length && work >= f.repairs[0].rate - 1e-8) {
     const job = f.repairs.shift();
     work -= job.rate;
+    if (job.effect === 'tilt') tilt = 0;
+    else if (job.effect) f[job.effect] = false;
     if (job.part) {
       const part = job.part;
       part.loose = false;
@@ -263,7 +330,7 @@ function refresh() {
   $('lost').hidden = !!hazard || building;
   $('status').hidden = !hazard;
   if (hazard) {
-    $('event').textContent = events[hazard.kind];
+    $('event').textContent = eventName(hazard.kinds);
     $('hint').textContent = 'Идёт событие';
   } else if (!building) {
     $('hint').textContent = (floors.length ? 'В доме не осталось жителей' : 'Дом обрушился') + '\n' + message;
@@ -286,7 +353,7 @@ function refresh() {
     }
   } else {
     $('hint').textContent = message || 'Нажми на этаж для ремонта или улучшения';
-    $('risk').textContent = 'Ветер с землетрясением · ' + combined + '%';
+    $('risk').textContent = 'Две катастрофы одновременно · ' + combined + '%';
   }
   layout();
 }
@@ -307,9 +374,12 @@ function layout() {
   ground = Math.round($('shop').getBoundingClientRect().top - $('hint').offsetHeight - 14);
   const card = $('residents').getBoundingClientRect();
   const side = card.width && card.left + card.right < width - 1;
-  const top = !side && card.height ? card.bottom : document.querySelector('header').getBoundingClientRect().bottom;
+  const top = hazard ? $('status').getBoundingClientRect().bottom :
+    !side && card.height ? card.bottom : document.querySelector('header').getBoundingClientRect().bottom;
   const left = side ? card.right : 0;
-  scale = Math.min(1.46, (width - left - 100) / W, (ground - top - 18) / ((floors.length + 1) * H + 18));
+  const lean = active('slide') ? .1 : Math.abs(tilt);
+  scale = Math.min(1.46, (width - left - 100) / (W + 2 * lean * (floors.length + 1) * H),
+    (ground - top - 18) / ((floors.length + 1) * H + 18));
   scale = Math.max(.05, scale);
   center = Math.max(width / 2, left + 50 + W * scale / 2);
   $('targets').replaceChildren();
@@ -318,7 +388,8 @@ function layout() {
     const button = document.createElement('button');
     Object.assign(button.style, {
       left: center - W * scale / 2 + 'px', top: ground - (i + 1) * H * scale + 'px',
-      width: W * scale + 'px', height: H * scale + 'px'
+      width: W * scale + 'px', height: H * scale + 'px',
+      transformOrigin: '50% ' + (i + 1) * 100 + '%', transform: 'rotate(' + tilt + 'rad)'
     });
     button.onclick = click;
     $('targets').append(button);
@@ -343,6 +414,12 @@ document.addEventListener('pointerdown', e => {
   if (!e.target.closest('#debug, #panel')) toggleDebug(false);
 });
 $('cash').onclick = () => { money = round(money + 1000); refresh(); };
+$('rod').onclick = () => {
+  if (rod || money < 50 || selected !== floors.length - 1) return;
+  money = round(money - 50);
+  rod = true;
+  refresh();
+};
 $('reset').onclick = $('again').onclick = restart;
 function openCatalog() {
   home();
@@ -380,6 +457,8 @@ $('place').onclick = () => {
 };
 function replaceFloor(type, cost) {
   const old = floors[selected];
+  if (!selected) tilt = 0;
+  if (selected === floors.length - 1) snow = 0;
   const bonus = type === old.type ? 20 : 30;
   for (const r of old.residents) r.patience = Math.min(100, r.patience + bonus);
   floors[selected] = floor(type, old.residents);
@@ -397,21 +476,34 @@ for (const button of $('options').children) {
     repair(floors[selected], Number(button.value));
   };
 }
+for (const [kind, name] of Object.entries(events)) {
+  $('choice').add(new Option(name, kind));
+  $('second').add(new Option(name, kind));
+}
+for (const [key, name] of Object.entries(pairs)) $('choice').add(new Option(name, key));
+$('choice').onchange = () => {
+  const first = $('choice').value;
+  $('combine').hidden = !events[first];
+  for (const option of $('second').options) option.disabled = option.value === first;
+  if (!events[first] || $('second').value === first) $('second').value = '';
+};
+$('choice').onchange();
 $('start').onclick = () => {
-  const choice = $('choice').value;
-  const { strength, combined } = difficulty();
-  const roll = Math.random() * 100;
-  const kind = choice !== 'random' ? choice : roll < combined ? 'combined' : roll < combined + 10 ? 'breeze' :
-    Math.random() < .5 ? 'wind' : 'quake';
-  hazard = { kind, strength, t: 0, duration: random(8, 15), direction: Math.random() < .5 ? -1 : 1,
+  if (hazard || !population()) return;
+  const kinds = chooseEvents();
+  hazard = { kinds, strength: difficulty().strength, t: 0, duration: random(8, 15), direction: Math.random() < .5 ? -1 : 1,
+    water: 0, strike: random(.8, 2), flash: 0, diverted: 0, missile: .6, fires: 0,
     floorCount: floors.length, people: population(),
     broken: 0, deaths: 0, fine: 0, left: 0, moved: 0, arrived: 0, injured: new Set() };
   for (const f of floors) {
     f.startHp = f.hp;
     f.broken = 0;
     f.shaken = false;
+    f.burning = f.exposure = f.submerged = 0;
+    f.ignited = f.soaked = f.exposed = f.newDamage = false;
   }
   debris = [];
+  if (active('fire')) ignite(pick(floors));
   toggleDebug(false);
   refresh();
 };
@@ -420,10 +512,10 @@ function upset(f, amount) {
   for (const r of f.residents) r.patience = Math.max(0, r.patience - amount);
 }
 
-function injure(f, min, max, victim = f.residents[Math.floor(Math.random() * f.residents.length)]) {
+function injure(f, min, max, victim = pick(f.residents), penalty = 15) {
   if (!victim) return;
   victim.hp = Math.max(0, victim.hp - Math.floor(random(min, max + 1)));
-  victim.patience = Math.max(0, victim.patience - 15);
+  victim.patience = Math.max(0, victim.patience - penalty);
   if (victim.hp) {
     hazard.injured.add(victim);
     return;
@@ -436,14 +528,25 @@ function injure(f, min, max, victim = f.residents[Math.floor(Math.random() * f.r
   stats();
 }
 
+function damaged(f) {
+  return f.hp < f.startHp || f.broken || f.ignited || f.newDamage;
+}
+
 function settleResidents() {
   const displaced = [];
   const available = [];
   for (const f of floors) {
+    f.burning = 0;
+    if (!f.soaked) {
+      f.wet = Math.max(0, f.wet - (season === 1 || active('heat') || active('drought') ? 1 : .5));
+      if (f.wet < .6) f.flooded = false;
+    }
+    if (active('heat') && !cooling(f)) upset(f, 25);
     const c = comfort(f);
     f.residents = f.residents.filter(r => {
       const gap = Math.trunc((c - r.need) / 10);
-      const bonus = f.hp === f.startHp && !f.broken ? 10 : 0;
+      const bonus = damaged(f) ? 0 : 10;
+      if (active('heat') && !cooling(f) && Math.random() < .18) r.patience = 0;
       if (r.patience) r.patience = clamp(r.patience + gap * (gap < 0 ? 5 : 3) + bonus, 0, 100);
       if (!r.patience) hazard.left++;
       return r.patience > 0;
@@ -467,7 +570,7 @@ function settleResidents() {
     upkeep += f.mat.price / 100;
     let rent = 0;
     for (const r of f.residents) {
-      rent += f.mat.rent * healthState(r).rate;
+      if (!f.blackout) rent += f.mat.rent * healthState(r).rate;
       r.hp = Math.min(100, r.hp + 15);
     }
     payments.push({ people: f.residents.length, rent: round(rent) });
@@ -486,14 +589,14 @@ function settleResidents() {
 function finish() {
   const { payments, payers, upkeep } = settleResidents();
   const fallen = hazard.floorCount - floors.length;
-  const damaged = floors.filter(f => f.hp < f.startHp || f.broken).length;
-  streak = fallen || damaged ? 0 : streak + 1;
+  const damagedCount = floors.filter(damaged).length;
+  streak = fallen || damagedCount ? 0 : streak + 1;
   const bonuses = [
     ['Без погибших', hazard.deaths ? 0 : 10],
     ['Без выселений', hazard.left ? 0 : 5],
     ['Без новых повреждений', streak ? 25 : 0],
     ['Серия без повреждений · ' + streak, clamp((streak - 1) * 5, 0, 25)],
-    ['Комбинированная катастрофа', hazard.kind === 'combined' && payers ? 20 : 0]
+    ['Комбинированная катастрофа', hazard.kinds.length > 1 && payers ? 20 : 0]
   ];
   const rent = round(payments.reduce((sum, p) => sum + p.rent, 0));
   const summer = season === 1;
@@ -510,7 +613,7 @@ function finish() {
   money = Math.max(0, round(before + net));
   const change = round(money - before);
   eventCount++;
-  $('reportTitle').textContent = events[hazard.kind];
+  $('reportTitle').textContent = eventName(hazard.kinds);
   $('period').textContent = seasons[season] + ' · Событие ' + eventCount + ' · Сила ' + hazard.strength + '%';
   const unlocked = Object.values(materials).find(mat => mat.unlock === eventCount);
   $('unlocked').hidden = !unlocked || !payers;
@@ -522,8 +625,16 @@ function finish() {
     lineItem('Жители', hazard.people + ' → ' + population()) +
     lineItem('Ранены / погибли', hazard.injured.size + ' / ' + hazard.deaths) +
     lineItem('Съехали / переехали / въехали', hazard.left + ' / ' + hazard.moved + ' / ' + hazard.arrived) +
-    lineItem('Этажи с новым уроном / рухнули', damaged + ' / ' + fallen) +
+    lineItem('Этажи с новым уроном / рухнули', damagedCount + ' / ' + fallen) +
     lineItem('Сорвано деталей', hazard.broken) +
+    (hazard.fires ? lineItem('Горело этажей', hazard.fires) : '') +
+    (hazard.diverted ? lineItem('Отведено молний', hazard.diverted) : '') +
+    (tilt ? lineItem('Наклон дома', round(tilt * 180 / Math.PI) + '°') : '') +
+    (snow ? lineItem('Нагрузка снега на крышу', Math.round(snow * 100) + '%') : '') +
+    ['flooded', 'blackout', 'clogged', 'roof'].map((key, index) => {
+      const count = floors.filter(f => f[key]).length;
+      return count ? lineItem(['Затоплено этажей', 'Этажи без света', 'Забита вентиляция', 'Повреждена крыша'][index], count) : '';
+    }).join('') +
     (vacancyPenalty() ? lineItem('Заселение в следующем событии', '−' + vacancyPenalty() + ' п. п.') : '');
   $('ledger').innerHTML =
     lineItem('Платежи жильцов', signed(rent)) +
@@ -575,6 +686,9 @@ function chip(f, i, x, y, size) {
 }
 
 function collapse(i) {
+  snow = 0;
+  rod = false;
+  if (!i) tilt = 0;
   const fallen = floors.splice(i);
   fallen.forEach((f, j) => {
     for (const r of [...f.residents]) injure(f, 60, 100, r);
@@ -603,6 +717,16 @@ function updateDebris() {
     const bottom = d.y + d.h / 2;
     const i = Math.floor(-bottom / H);
     const f = floors[i];
+    if (hazard && f && d.missile && Math.abs(d.x - f.x) < W / 2 + d.w / 2) {
+      d.missile = false;
+      const impact = (1 - f.mat.impact / 100) * hazard.strength / 100;
+      f.hp -= 7 * impact;
+      const window = f.parts[d.vx > 0 ? 0 : 2];
+      window.strength -= 15 * impact;
+      d.vx *= -.4;
+      d.vy = -90;
+      for (let n = 0; n < 5; n++) chip(f, i, Math.sign(d.x) * 125, d.y + i * H, 11);
+    }
     if (hazard && f && d.vy > 0) {
       const rail = f.parts[3];
       const edge = -i * H + rail.y - rail.h / 2;
@@ -625,17 +749,148 @@ function updateDebris() {
   debris = debris.filter(d => d.life > 0);
 }
 
+function ignite(f) {
+  if (!f || f.ignited) return;
+  f.ignited = f.scorched = true;
+  f.burning = [6, 5, 4, 3, 1.8][levels.indexOf(f.type)];
+  hazard.fires++;
+  upset(f, 30);
+}
+
+function weather(intensity) {
+  const h = hazard;
+  const progress = h.t / h.duration;
+  const dry = active('heat') || active('drought');
+  if (active('snow')) snow = Math.min(2, snow + (.55 + intensity) * step / h.duration);
+  if (snow && (dry || (!active('snow') && !active('frost') && season !== 3))) {
+    snow = Math.max(0, snow - step * (dry ? .45 : .12));
+    const top = floors.at(-1);
+    top.wet = 1;
+    top.soaked = true;
+  }
+  if (active('flood')) {
+    const rise = (season === 3 ? .7 : 1) * (active('rain') ? 1.35 : 1);
+    h.water = Math.min(floors.length, (.6 + intensity * 1.8) * Math.min(1, progress * rise * 1.25));
+  }
+  if (active('slide')) {
+    const soft = season === 0 || active('flood') || active('rain');
+    tilt = clamp(tilt + h.direction * (.025 + .065 * intensity) * (soft ? 1.5 : 1) * step / h.duration, -.1, .1);
+  }
+  if (active('lightning') && h.t >= h.strike) {
+    h.strike = h.t + random(3, 5);
+    h.flash = h.t + .34;
+    const diverted = rod && Math.random() < .95;
+    h.target = diverted ? floors.length - 1 : Math.floor(Math.random() * floors.length);
+    h.boltX = diverted ? 94 : random(-105, 105);
+    h.boltY = diverted ? -H - 34 : -70;
+    if (diverted) h.diverted++;
+    else {
+      const f = floors[h.target];
+      f.hp -= 9 * intensity;
+      upset(f, 12);
+      if (!f.blackout && f.type !== 'smart' && Math.random() < .35 + .25 * f.wet) {
+        f.blackout = true;
+        upset(f, 10);
+      }
+      if (Math.random() < .22 * (1 - f.mat.fire / 100)) ignite(f);
+    }
+  }
+  if (dry && !h.heatCheck && progress > .25) {
+    h.heatCheck = true;
+    const f = pick(floors);
+    const chance = ((active('heat') ? .45 : 0) + (active('drought') ? .2 : 0)) * (season === 2 ? .7 : 1);
+    if (Math.random() < chance * (1 - f.mat.fire / 100) * (1 - f.wet * .7)) ignite(f);
+  }
+  if (active('tornado') && h.t >= h.missile) {
+    h.missile = h.t + random(1.2, 2.2);
+    const i = Math.floor(Math.random() * floors.length);
+    debris.push({ kind: 'branch', missile: true, x: -h.direction * 245, y: -(i + .4) * H,
+      w: 51, h: 19, mass: 2, vx: h.direction * 340, vy: -145, spin: 7, angle: 0, life: 3 });
+  }
+}
+
+function exposeFloor(f, i, intensity) {
+  const top = i === floors.length - 1;
+  const open = f.parts.some(p => p.kind === 'window' && p.loose);
+  const depth = clamp(hazard.water - i, 0, 1);
+  const rain = active('rain');
+  const impact = 1 - f.mat.impact / 100;
+  let damage = 0, injury = 0;
+  if (rain || depth || active('acid')) {
+    f.wet = 1;
+    f.soaked = true;
+  }
+  if (rain && (open || top && f.roof || f.type === 'wood')) {
+    injury += (open || top && f.roof ? 5 : 3) * intensity * (1 - f.mat.rain / 100);
+  }
+  if (depth) {
+    damage += depth * (i ? 4 : 7) * (1 - f.mat.flood / 100) * (season === 0 ? 1.25 : 1);
+    if (!f.flooded && depth > .22) {
+      f.flooded = true;
+      upset(f, 25);
+    }
+    if (depth > .65) f.submerged += step;
+    if (f.submerged > 2.5) injury += 15;
+  }
+  if (active('frost')) {
+    if (f.wet && f.hp < .9 * f.mat.hp) damage += 9 * f.wet * (1 - f.mat.frost / 100) * (season === 3 ? 1.35 : 1);
+    if (open) injury += 2;
+  }
+  if (snow) {
+    damage += snow * 1.8 / ((1 + i * .5) * f.mat.mass);
+    if (top && snow > 1) {
+      f.roof = true;
+      damage += (snow - 1) * 12;
+    }
+  }
+  if (active('slide')) damage += (season === 0 ? 1.18 : 1) * 6 / (1 + 2 * i);
+  if (active('drought')) damage += (i ? .6 : 3) * (rain ? .25 : 1);
+  if (active('acid')) damage += (top ? 6 : 4) * (1 - f.mat.rain / 200);
+  if (active('hail')) {
+    damage += (top ? 3 : 1) * impact;
+    if (top && Math.random() < step * .26 * intensity * impact) f.roof = true;
+  }
+  if (active('sand') && !f.clogged && hazard.t > 2) {
+    f.clogged = f.newDamage = true;
+    upset(f, 10);
+  }
+  if (f.burning > 0) {
+    const spread = (1 - depth) * (season === 1 ? 1.4 : season === 3 ? .6 : 1) *
+      (active('drought') ? 2 : 1) * (active('heat') ? 1.5 : 1) * (1 + Math.abs(gust));
+    f.burning = Math.max(0, f.burning - step * (1 + (rain ? season === 0 ? 3 : 1.5 : 0) + depth * 6));
+    damage += 14 * (1 - f.mat.fire / 100);
+    injury += 10;
+    for (const j of [i + 1, i - 1]) {
+      const neighbor = floors[j];
+      if (neighbor && !neighbor.ignited && Math.random() < step * .25 * spread *
+          (1 - neighbor.mat.fire / 100) * (f.type === 'smart' ? .5 : 1)) ignite(neighbor);
+    }
+  } else if (floors[i - 1]?.burning > 0) injury += 3;
+  // Непрерывный урон копим до целого HP. Терпение снимаем один раз за травму.
+  f.exposure += injury * step;
+  if (f.exposure >= 1) {
+    const loss = Math.floor(f.exposure);
+    f.exposure -= loss;
+    for (const r of [...f.residents]) injure(f, loss, loss, r, f.exposed ? 0 : 15);
+    f.exposed = true;
+  }
+  return damage * intensity;
+}
+
 function simulate() {
   const t = hazard ? hazard.t += step : 0;
-  const breeze = hazard?.kind === 'breeze';
-  const wind = hazard?.kind === 'wind' || hazard?.kind === 'combined' || breeze;
-  const quake = hazard?.kind === 'quake' || hazard?.kind === 'combined';
+  const breeze = active('breeze');
+  const wind = active('wind') || active('tornado') || breeze;
+  const quake = active('quake');
   // Ограничиваем размах дома на экране, но урон продолжает расти.
   const intensity = hazard ? hazard.strength / 100 : 0;
   const load = Math.max(1, intensity / 1.25);
   const power = hazard ? clamp(Math.min(t, hazard.duration - t) * 2, 0, 1) * Math.min(intensity, 1.25) : 0;
   gust = wind ? power * hazard.direction * (.62 + .38 * Math.sin(t * 4) + .27 * Math.sin(t * 11)) : 0;
   if (breeze) gust *= .12;
+  if (active('wind') && season === 2) gust *= 1.3;
+  if (active('tornado')) gust *= active('wind') ? 2 : 1.55;
+  if (hazard) weather(intensity);
   const shift = quake ? power * (9 * Math.sin(15 * t) + 4 * Math.sin(24 * t)) : 0;
   baseV = (shift - base) / step;
   base = shift;
@@ -663,9 +918,10 @@ function simulate() {
     }
     const windLoad = Math.abs(pressure) * (1 - f.mat.wind / 100);
     const quakeLoad = quake ? power * (1 - f.mat.quake / 100) / (1 + i * .38) : 0;
-    const damage = breeze ? 0 : (windLoad * 3.8 + quakeLoad * 4.7 + Math.abs(f.strain) * .13 + shake * .75) * load;
+    const damage = breeze || !wind && !quake ? 0 :
+      (windLoad * 3.8 + quakeLoad * 4.7 + Math.abs(f.strain) * .13 + shake * .75) * load;
     const hp = f.hp;
-    f.hp -= damage * step;
+    f.hp -= (damage + exposeFloor(f, i, intensity)) * step;
     if (hp >= f.mat.hp * .4 && f.hp < f.mat.hp * .4) injure(f, 20, 50);
     if (Math.floor(hp / 9) !== Math.floor(f.hp / 9)) {
       for (let n = 0; n < 4; n++) chip(f, i, random(-125, 125), random(-100, -12), random(4, 14));
@@ -676,6 +932,13 @@ function simulate() {
       p.v += (pull - 410 * p.dx - 16 * p.v) * step;
       p.dx += p.v * step;
       p.strength -= (Math.abs(p.dx) * .8 + windLoad * 4 + quakeLoad * 1.6) * load * step;
+      if (active('acid')) p.strength -= step * 6 * intensity;
+      if (active('tornado')) p.strength -= step * 4 * intensity;
+      if (f.burning) p.strength -= step * 7 * intensity * (1 - f.mat.fire / 100);
+      if (p.kind === 'window') {
+        const abrasion = (active('sand') ? 5 : 0) + (active('hail') ? 7 : 0);
+        p.strength -= step * abrasion * intensity * (1 - f.mat.impact / 100);
+      }
       if (p.strength <= 0) release(f, i, p);
     }
   }
@@ -709,6 +972,80 @@ function circle(x, y, r, color) {
   ctx.arc(x, y, r, 0, Math.PI * 2);
   ctx.fillStyle = color;
   ctx.fill();
+}
+
+function skyEffects(time) {
+  if (active('rain') || active('lightning') || active('tornado') || active('hail')) {
+    box(0, 0, width, ground, '#1b345c66');
+  }
+  if (active('acid')) box(0, 0, width, ground, '#98c73855');
+  if (active('frost') || active('snow')) box(0, 0, width, ground, '#dcfaff88');
+  if (active('sand') || active('drought') || active('heat')) {
+    const sun = width * .74, y = ground * .27;
+    box(0, 0, width, ground, active('sand') ? '#d48a34a6' : '#f9a43c55');
+    circle(sun, y, 65 + Math.sin(time * 3) * 5, '#ffc74360');
+    circle(sun, y, 45, '#ffbe37');
+    circle(sun, y, 36, '#fff3a4');
+    if (active('heat')) {
+      for (let i = 0; i < 13; i++) {
+        const x = width * (i + .5) / 13, bottom = ground - (i * 43 + time * 48) % (ground * .75);
+        const bend = 5 * Math.sin(i + time * 6);
+        line('#fff0bbaa', 3, x, bottom, x + bend, bottom - 12, x - bend, bottom - 27, x, bottom - 40);
+      }
+    }
+  }
+  if (active('tornado')) {
+    const side = hazard.direction;
+    const foot = center - side * width * (.34 + .07 * Math.cos(time * 1.6));
+    for (let j = 0; j < 52; j++) {
+      const t = j / 52, r = (12 + t * t * 144) * Math.min(1, width / 500);
+      const x = foot + side * (t * 42 + Math.sin(t * 7 - time * 3) * 13);
+      const y = ground * (1 - t);
+      ctx.beginPath();
+      ctx.ellipse(x, y, r, ground / 62 + r * .12, -.1 * side, 0, Math.PI * 2);
+      ctx.fillStyle = j % 3 ? '#324863af' : '#52637abf';
+      ctx.fill();
+      const a = j * .6 + time * 8;
+      line('#c5d6e8aa', 2, x + r * Math.cos(a), y, x + r * Math.cos(a + 1), y - 5);
+    }
+  }
+}
+
+function precipitation(kind, time) {
+  const sand = kind === 'sand', snowing = kind === 'snow', hail = kind === 'hail';
+  const color = { rain: '#aeeaff', acid: '#dfff72', hail: '#f4ffff', snow: '#fff', sand: '#ffda8b' }[kind];
+  const speed = snowing ? 70 : sand ? 25 : hail ? 660 : 530;
+  const drift = (sand ? hazard.direction * 590 : snowing ? 20 : 100) + (sand ? 0 : gust * 95);
+  const count = Math.min(350, width * ground / (hail ? 4100 : 1400));
+  for (let i = 0; i < count; i++) {
+    const age = (time * speed * (1 + i % 6 * .08) + i * 139.3 + kind.length * 31) % ground;
+    const offset = i * 197.1 + (sand ? time : age / speed) * drift + (snowing ? 9 * Math.sin(i + time * 2) : 0);
+    const x = (offset % width + width) % width;
+    if (hail || snowing) {
+      if (hail) circle(x, age + 1, 4, '#4283ac');
+      circle(x, age, hail ? 3.5 : 1 + i % 3, color);
+    } else {
+      line(color, i % 3 ? 1.2 : 2, x, age, x + drift * .024, age + speed * .024);
+    }
+  }
+}
+
+function foreground(time) {
+  for (const kind of hazard.kinds) {
+    if (['rain', 'acid', 'sand', 'hail', 'snow'].includes(kind)) precipitation(kind, time);
+  }
+  if (hazard.water) {
+    const y = ground - hazard.water * H * scale;
+    const water = ctx.createLinearGradient(0, y, 0, ground);
+    water.addColorStop(0, '#4edfff88');
+    water.addColorStop(1, '#146399db');
+    box(0, y, width, ground - y, water);
+    for (let x = 0; x < width; x += 16) {
+      const a = x * .06 + time * 5;
+      line('#d6ffff', 4, x, y + 3 * Math.sin(a), x + 16, y + 3 * Math.sin(a + .96));
+      if (ground - y > 18) box(x + 7 * Math.cos(a), y + 8 + (x * .71 % (ground - y - 13)), 11, 2, '#c3ffff99');
+    }
+  }
 }
 
 function background(time) {
@@ -757,6 +1094,7 @@ function background(time) {
   }
   ctx.restore();
 
+  if (hazard) skyEffects(time);
   if (gust) {
     for (let i = 0; i < 38; i++) {
       const x = ((i * 151 + Math.sign(gust) * time * (490 + i * 6)) % (width + 120) + width + 120) % (width + 120) - 60;
@@ -779,6 +1117,10 @@ function background(time) {
   box(0, ground, width, 3, ink);
   box(0, ground + 9, width, 3, ink);
   for (let i = 0; i < width; i += 64) box(i, ground + 2, 2, 8, ink);
+  if (tilt || active('drought')) {
+    const x = center + Math.sign(tilt || 1) * 96 * scale;
+    line(ink, 5, x - 45, ground, x - 19, ground + 9, x, ground + 3, x + 21, ground + 14, x + 50, ground);
+  }
 }
 
 function drawPart(p) {
@@ -800,6 +1142,11 @@ function drawPart(p) {
     line('#c4efff', 3, 5, y + 22, 15, y + 8);
     box(-2, y + 4, 4, p.h - 8, '#fff5db', 1.3);
     box(x - 3, -y - 2, p.w + 6, 5, '#fff5db', 2);
+  } else if (p.kind === 'branch') {
+    line('#683f31', 9, -23, 8, 24, -6);
+    line('#683f31', 5, -12, 4, -2, -11);
+    circle(-3, -10, 10, '#388365');
+    circle(11, -7, 12, '#64a05d');
   } else if (p.kind === 'dish') {
     line(ink, 5, -12, 14, 0, 14, 0, 1);
     ctx.save();
@@ -890,6 +1237,28 @@ function facade(f) {
   }
 }
 
+function drawFire(f) {
+  const time = hazard.t, size = Math.min(1, f.burning);
+  for (let n = 0; n < 9; n++) {
+    const age = (time * .74 + n * .17) % 1;
+    ctx.globalAlpha = (1 - age) * size * .65;
+    circle(-78 + n * 17 + age * gust * 83, -70 - age * 122, 12 + age * 23, '#453f4a');
+  }
+  ctx.globalAlpha = 1;
+  for (let n = 0; n < 11; n++) {
+    const x = -106 + n * 21, h = (54 + 20 * Math.sin(time * 11 + n * 4)) * size;
+    const bend = 15 * gust + Math.sin(time * 8 + n) * 8;
+    for (const [k, color] of [[1, '#e7421c'], [.76, '#ff951f'], [.47, '#fff278']]) {
+      ctx.beginPath();
+      ctx.moveTo(x - 16 * k, -12);
+      ctx.quadraticCurveTo(x - 13, -12 - h * k * .5, x + bend, -12 - h * k);
+      ctx.lineTo(x + 16 * k, -12);
+      ctx.fillStyle = color;
+      ctx.fill();
+    }
+  }
+}
+
 function drawFloor(f, i) {
   ctx.save();
   ctx.translate(f.x, -i * H);
@@ -914,6 +1283,40 @@ function drawFloor(f, i) {
   if (health < .9) line(ink, 2.5, -43, -113, -36, -99, -42, -89, -35, -81);
   if (health < .7) line(ink, 3, 115, -114, 97, -85, 110, -74, 101, -54, 114, -46);
   if (health < .4) line(ink, 3, -82, -8, -71, -27, -77, -34, -58, -57, -61, -70);
+  if (f.wet) box(-128, -114, 256, 105, '#1269bb25');
+  if (f.flooded) box(-128, -37, 256, 29, '#26539066');
+  if (f.scorched) box(-128, -114, 256, 106, '#311b1e66');
+  if (f.blackout) {
+    box(-128, -114, 256, 106, '#0f1f3a90');
+    line('#ffcb58', 6, 8, -87, -5, -64, 7, -64, -6, -40);
+    line('#ff725b', 4, -17, -83, 17, -43);
+  }
+  if (f.clogged) {
+    for (let j = 0; j < 3; j++) box(65, -38 + j * 7, 34, 5, '#bb873a');
+  }
+  if (active('frost') || active('acid')) {
+    const ice = active('frost');
+    const color = ice ? '#dcffff' : '#dafa69';
+    for (let n = 0; n < 18; n++) {
+      const x = -125 + n * 14, length = (8 + n * 43 % 26) * Math.min(1, hazard.t / 3);
+      line(color, ice ? 4 : 2, x, -115, x, -115 + length);
+      if (ice) line(color, 2, x, -115, x, -108 + length);
+    }
+    if (ice && f.wet && health < .9) line('#aeeaff', 2, -43, -113, -36, -99, -42, -89, -35, -81);
+  }
+  if (i === floors.length - 1) {
+    if (f.roof) line(ink, 4, -86, -124, -78, -119, -85, -113);
+    if (snow) {
+      const depth = 4 + snow * 13;
+      box(-134, -124 - depth, 268, depth, '#e4faff', 2);
+      for (let x = -126; x < 128; x += 15) circle(x, -121 - depth, 8, '#fff');
+    }
+    if (rod) {
+      line(ink, 4, 94, -124, 94, -158);
+      circle(94, -158, 5, '#f0802c');
+    }
+  }
+  if (f.burning) drawFire(f);
   ctx.restore();
   if (H * scale < 25) return;
   const x = f.x - W / 2 - 26 / scale;
@@ -934,6 +1337,7 @@ function draw(time) {
   ctx.save();
   ctx.translate(center, ground);
   ctx.scale(scale, scale);
+  ctx.rotate(tilt);
   box(-144 + base, -7, 288, 10, '#889ba6', 3);
   floors.forEach(drawFloor);
   if (preview) {
@@ -949,8 +1353,19 @@ function draw(time) {
     drawPart(d);
     ctx.restore();
   }
+  if (hazard && hazard.flash > hazard.t) {
+    const x = hazard.boltX + (floors[hazard.target]?.x || 0), y = hazard.boltY - hazard.target * H;
+    const path = [x, y];
+    for (let j = 1; y - (j - 1) * 45 > -ground / scale; j++) {
+      path.push(x + Math.sin(j * 87 + hazard.flash) * 34 + j * 6, y - j * 45);
+    }
+    ctx.globalAlpha = Math.min(1, (hazard.flash - hazard.t) * 5);
+    line('#765aff88', 16, ...path);
+    line('#fffabd', 5, ...path);
+  }
   ctx.restore();
   if (hazard) {
+    foreground(time);
     $('timer').textContent = Math.ceil(hazard.duration - hazard.t) + ' с';
     $('bar').style.width = (100 - 100 * hazard.t / hazard.duration) + '%';
     $('hint').textContent = 'Оторвано деталей ' + hazard.broken + ' · Ранены ' + hazard.injured.size + ' · Погибли ' + hazard.deaths;

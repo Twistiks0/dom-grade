@@ -77,6 +77,8 @@
     }
     #residents div { display: flex; justify-content: space-between; gap: 4px }
     #chance { color: #295f91 }
+    #effects:not(:empty) { color: #963c13; margin-top: 7px }
+    #rod { width: 100%; margin-top: 8px; background: #eef6fd; min-height: 40px }
     table { width: 100%; border-collapse: collapse; margin-top: 7px; text-align: center }
     th { font-size: 12px; color: #48607a; background: #eef6fd }
     td, th { padding: 5px 2px }
@@ -113,6 +115,8 @@
       background: white; border: 2px solid; border-radius: 12px; padding: 10px 15px;
       white-space: nowrap; font-size: 17px; box-shadow: 0 3px var(--ink)
     }
+    #status { width: max-content; max-width: calc(100% - 24px); pointer-events: none }
+    #event { white-space: normal; text-align: center }
     #timer { color: #b34614; font-variant-numeric: tabular-nums }
     footer {
       position: absolute; bottom: 0; width: 100%; text-align: center; display: grid;
@@ -210,10 +214,12 @@
   </header>
   <aside id="residents" hidden>
     <div><span id="occupancy"></span><span id="comfort"></span><span id="chance"></span></div>
+    <div id="effects"></div>
     <table>
       <thead><tr><th>№</th><th>Здоровье (HP)</th><th>Терпение</th><th>Нужный комфорт</th></tr></thead>
       <tbody id="tenants"></tbody>
     </table>
+    <button id="rod" hidden></button>
   </aside>
   <div id="status" hidden><span id="event"></span><span id="timer"></span></div>
   <footer>
@@ -238,11 +244,11 @@
     <label>Следующее событие
       <select id="choice">
         <option value="random">Случайное</option>
-        <option value="wind">Сильный ветер</option>
-        <option value="quake">Землетрясение</option>
-        <option value="combined">Ветер и землетрясение</option>
         <option value="breeze">Слабый ветер</option>
       </select>
+    </label>
+    <label id="combine" hidden>Одновременно
+      <select id="second"><option value="">Без второй катастрофы</option></select>
     </label>
     <button id="cash">+ 1 000 $</button>
     <button id="reset">Начать заново</button>
