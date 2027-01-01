@@ -60,10 +60,10 @@ const anomalies = {
 };
 const seasonalAnomalies = [['early', 'rainy'], ['arid'], ['indian', 'storm'], ['warm', 'harsh']];
 const landscapes = [
-  ['#b9e2ff', '#edf9ff', '#92ca88', '#63988b'],
-  ['#80d4ff', '#fff6cf', '#6aba78', '#398a70'],
-  ['#ffc696', '#fff1cb', '#e39249', '#b65e44'],
-  ['#a8c9ec', '#f0f9ff', '#f5fbff', '#bbdaef']
+  ['#539ed9', '#ffe8c8', '#8cc875', '#307d78', '#839fc0', '#526d96'],
+  ['#308ccd', '#fff1b6', '#76bd5b', '#26726a', '#7cacbd', '#456e91'],
+  ['#866da9', '#ffcc84', '#f6944d', '#a74252', '#bd8293', '#715677'],
+  ['#4967aa', '#ffd6bd', '#effaff', '#80b4d7', '#869ccc', '#4b6191']
 ];
 const round = value => Math.round(value * 100) / 100;
 const cash = value => (round(value) || 0).toLocaleString('ru-RU') + ' $';
@@ -76,9 +76,109 @@ let width, height, ground, scale, center, dirty;
 let message = '';
 let season, anomaly, climate, eventCount, streak;
 let snow, tilt, house;
+let inside = false, cutaway = 0, sceneTime = 0, residentId = 0;
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
 const active = kind => hazard?.kinds.includes(kind);
 const pick = list => list[Math.floor(Math.random() * list.length)];
+
+let audio, master, noise, ambience;
+let muted = false;
+
+// Safari разрешает запустить звук только после действия игрока.
+document.addEventListener('click', e => {
+  const Audio = window.AudioContext || window.webkitAudioContext;
+  if (!Audio || !e.target.closest('button')) return;
+  if (!audio) {
+    audio = new Audio();
+    master = audio.createGain();
+    master.gain.value = .55;
+    master.connect(audio.destination);
+    noise = audio.createBuffer(1, audio.sampleRate * 2, audio.sampleRate);
+    const data = noise.getChannelData(0);
+    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+  }
+  if (audio.state !== 'running') audio.resume().catch(() => {});
+  if (e.target.closest('#sound')) {
+    muted = !muted;
+    $('sound').setAttribute('aria-pressed', !muted);
+    master.gain.setTargetAtTime(muted ? 0 : .55, audio.currentTime, .008);
+  }
+  if (!muted) {
+    if (e.target.closest('#view')) sound(490, 1800, .18, .24, true);
+    sound(540, 330, .07, .12);
+  }
+}, true);
+
+document.addEventListener('visibilitychange', () => {
+  if (!audio) return;
+  if (document.hidden) audio.suspend().catch(() => {});
+  else audio.resume().catch(() => {});
+});
+
+function sound(from, to, duration, level, noisy = false, delay = 0, output = master) {
+  if (!audio || muted) return;
+  const start = audio.currentTime + delay, end = start + duration;
+  const source = noisy ? audio.createBufferSource() : audio.createOscillator();
+  const filter = noisy ? audio.createBiquadFilter() : source;
+  if (noisy) {
+    source.buffer = noise;
+    source.loop = true;
+    source.connect(filter);
+    filter.type = 'bandpass';
+    filter.Q.value = 1.2;
+  } else source.type = 'triangle';
+  filter.frequency.setValueAtTime(from, start);
+  filter.frequency.exponentialRampToValueAtTime(to, end);
+  const gain = audio.createGain();
+  gain.gain.setValueAtTime(0, start);
+  gain.gain.linearRampToValueAtTime(level, start + Math.min(.09, duration * .06));
+  gain.gain.exponentialRampToValueAtTime(.0001, end);
+  filter.connect(gain).connect(output);
+  if (noisy) source.start(start, start % 2);
+  else source.start(start);
+  source.stop(end);
+}
+
+function construction(f) {
+  f.built = performance.now() / 1000;
+  sound(210, 62, .2, .34);
+  sound(1300, 250, .19, .43, true);
+  sound(340, 140, .15, .16, false, .105);
+}
+
+function startWeather() {
+  if (!audio) return;
+  ambience = audio.createGain();
+  ambience.connect(master);
+  hazard.nextSound = 0;
+}
+
+function weatherSounds() {
+  if (!ambience || muted || hazard.t < hazard.nextSound) return;
+  const t = hazard.t;
+  hazard.nextSound = t + .32;
+  const rumble = active('quake') || active('slide');
+  const rain = active('rain') || active('acid') || active('hail');
+  const wind = active('wind') || active('sand') || active('tornado');
+  const burning = floors.some(f => f.burning);
+  const frequency = rain ? 3600 : active('flood') ? 740 : wind ? 430 + Math.abs(gust) * 540 : 900;
+  const level = rain ? .09 : wind || active('flood') ? .21 : .038;
+  sound(frequency, frequency * .54, 2, level, true, 0, ambience);
+  if (rumble) sound(110 + 40 * Math.sin(t * 7), 55, 1.4, .64, true, 0, ambience);
+  if (active('hail') || burning) {
+    for (let i = 0; i < 3; i++) {
+      const n = Math.sin(i * 83 + t * 31);
+      sound((burning ? 2400 : 680) + n * 180, 160, .08, .27, true, i * .1 + .04 * (1 + n), ambience);
+    }
+  }
+}
+
+function stopWeather() {
+  if (!ambience) return;
+  ambience.gain.setTargetAtTime(0, audio.currentTime, .03);
+  ambience = null;
+}
 
 function setSeason(index, modifier = '') {
   season = index;
@@ -148,7 +248,7 @@ function difficulty() {
 function resident(type) {
   const [min, max] = materials[type].need;
   const need = random(min, max + 1);
-  return { hp: 100, patience: 100, need: Math.floor(need) };
+  return { hp: 100, patience: 100, need: Math.floor(need), look: residentId++ % 5 };
 }
 
 function part(type, kind, x, y, w, h, mass, strength) {
@@ -190,6 +290,8 @@ function floor(type, residents, gear = {}) {
 }
 
 function restart() {
+  residentId = 0;
+  stopWeather();
   floors = [floor('wood')];
   debris = [];
   money = 500;
@@ -450,6 +552,7 @@ function repair(f, divisor) {
   const scale = (cost - price) / (repairRate(f) * repairUnit(f));
   for (const job of f.repairs) job.rate *= scale;
   money = round(money - price);
+  construction(f);
   refresh();
 }
 
@@ -518,10 +621,12 @@ function layout() {
     !side && card.height ? card.bottom : document.querySelector('header').getBoundingClientRect().bottom;
   const left = side ? card.right : 0;
   const lean = active('slide') ? .1 : Math.abs(tilt);
-  scale = Math.min(1.46, (width - left - 100) / (W + 2 * lean * (floors.length + 1) * H),
-    (ground - top - 18) / ((floors.length + 1) * H + 18));
+  const count = floors.length + (preview ? 1 : 0);
+  const roof = house.rod || house.solar ? 40 : snow ? snow * 13 + 9 : 25;
+  const room = ground - top - (hazard || preview || !population() ? 14 : 68);
+  scale = Math.min(2.15, (width - left - 84) / (W + 2 * lean * count * H), room / (count * H + roof));
   scale = Math.max(.05, scale);
-  center = Math.max(width / 2, left + 50 + W * scale / 2);
+  center = Math.max(width / 2, left + 42 + W * scale / 2);
   $('targets').replaceChildren();
   if (hazard || preview || !population()) return;
   function target(i, click) {
@@ -544,9 +649,23 @@ function layout() {
     if (i === selected) btn.className = 'selected';
   });
   const add = target(floors.length, openCatalog);
+  const above = (count * H + roof) * scale + 54;
+  Object.assign(add.style, {
+    left: center - 79 + 'px', top: ground - above + 'px', width: '158px', height: '44px',
+    transformOrigin: '50% ' + above + 'px'
+  });
   add.id = 'add';
   add.setAttribute('aria-label', 'Новый этаж');
-  add.innerHTML = W * scale > 160 ? '<b>+</b> Новый этаж' : '+';
+  add.innerHTML = '<b>+</b> Новый этаж';
+}
+
+for (const button of $('view').children) {
+  button.onclick = () => {
+    inside = button.id === 'inside';
+    $('inside').setAttribute('aria-pressed', inside);
+    $('outside').setAttribute('aria-pressed', !inside);
+    dirty = true;
+  };
 }
 
 $('debug').onclick = () => toggleDebug($('panel').hidden);
@@ -595,6 +714,7 @@ function showEquipment(f) {
         money = round(money - price);
         if (installed === house) house[key] = true;
         else install(f, key);
+        construction(f);
         refresh();
         showEquipment(f);
       };
@@ -642,6 +762,7 @@ $('place').onclick = () => {
   if (!preview || eventCount < preview.mat.unlock || money < buildCost(preview.mat)) return;
   money = round(money - buildCost(preview.mat));
   floors.push(preview);
+  construction(preview);
   home();
 };
 function replaceFloor(type, cost) {
@@ -651,6 +772,7 @@ function replaceFloor(type, cost) {
   const bonus = type === old.type ? 20 : 30;
   for (const r of old.residents) r.patience = Math.min(100, r.patience + bonus);
   floors[selected] = floor(type, old.residents, old.gear);
+  construction(floors[selected]);
   money = round(money - cost);
   home(old.residents.length ? 'Терпение жильцов этажа +' + bonus : 'Этаж восстановлен');
 }
@@ -707,6 +829,7 @@ $('start').onclick = () => {
   hazard.shutters = active('wind') || active('hail') || active('tornado');
   hazard.blocked = 0;
   debris = [];
+  startWeather();
   if (active('fire')) ignite(pick(floors));
   toggleDebug(false);
   refresh();
@@ -868,7 +991,9 @@ function finish() {
     nextSeason();
     $('newSeason').textContent = 'Новый сезон · ' + seasonTitle() + (anomaly ? ' — ' + anomalies[anomaly][1] : '');
   }
+  stopWeather();
   hazard = null;
+  sound(payers ? 740 : 200, payers ? 1280 : 55, .28, .12);
   home('Итог события · ' + signed(change));
   $('audit').open = false;
   $('report').showModal();
@@ -877,6 +1002,12 @@ function finish() {
 
 // Координаты в системе дома. Начало на фундаменте, ось Y направлена вниз.
 function release(f, i, p) {
+  if (hazard.t >= (hazard.nextBreak || 0)) {
+    hazard.nextBreak = hazard.t + .1;
+    const glass = p.kind === 'window';
+    sound(glass ? 5200 : 670, glass ? 1850 : 95, .28, .38, true);
+    sound(glass ? 2100 : 180, glass ? 1670 : 60, .12, .09);
+  }
   p.loose = true;
   f.broken++;
   hazard.broken++;
@@ -900,6 +1031,7 @@ function chip(f, i, x, y, size) {
 }
 
 function collapse(i) {
+  sound(440, 63, 1.15, .95, true);
   snow = 0;
   house.rod = house.reinforced = house.solar = false;
   hazard.sealed = false;
@@ -1018,6 +1150,8 @@ function weather(intensity) {
   if (active('lightning') && h.t >= h.strike) {
     h.strike = h.t + random(3, 5);
     h.flash = h.t + .34;
+    sound(2500, 100, .24, .38, true);
+    sound(245, 60, 1.55, .85, true, .1);
     const diverted = house.rod && Math.random() < .95;
     h.target = diverted ? floors.length - 1 : Math.floor(Math.random() * floors.length);
     h.boltX = diverted ? 94 : random(-105, 105);
@@ -1302,50 +1436,143 @@ function foreground(time) {
   }
 }
 
+function shape(color, ...points) {
+  ctx.beginPath();
+  ctx.moveTo(points[0], points[1]);
+  for (let i = 2; i < points.length; i += 2) ctx.lineTo(points[i], points[i + 1]);
+  ctx.closePath();
+  ctx.fillStyle = color;
+  ctx.fill();
+}
+
+function glow(x, y, radius, color) {
+  const halo = ctx.createRadialGradient(x, y, 0, x, y, radius);
+  halo.addColorStop(0, color);
+  halo.addColorStop(1, color.slice(0, 7) + '00');
+  box(x - radius, y - radius, radius * 2, radius * 2, halo);
+}
+
+function skyline(w, h, time) {
+  const [, horizon, leaves, shade, far, near] = landscapes[season];
+  // Башенный кран над соседней стройкой.
+  ctx.save();
+  ctx.translate(w * .85, h * .49);
+  ctx.globalAlpha = .68;
+  line(far, 3, -6, h / 2, -6, 0, 0, -38, 6, 0, 6, h / 2);
+  line(far, 2, -141, -7, 0, -38, 63, -7);
+  for (let y = 0; y < h * .5; y += 14) line(far, 2, -6, y, 6, y + 7, -6, y + 14);
+  for (let x = -155; x < 60; x += 12) line(far, 2, x, 0, x + 6, -8, x + 12, 0);
+  box(-156, -9, 219, 2, far);
+  box(-156, 0, 219, 3, far);
+  box(42, 2, 20, 12, far);
+  box(-19, -5, 23, 18, far);
+  box(-16, 1, 8, 8, horizon);
+  const hook = -104 + Math.sin(time * .65) * 4;
+  line(far, 1.5, -108, 2, hook, 54, -102, 2);
+  box(hook - 4, 51, 8, 8, far);
+  line(far, 2, hook, 58, hook, 64, hook + 4, 64, hook + 5, 61);
+  ctx.restore();
+
+  for (let row = 0; row < 3; row++) {
+    const size = [42, 66, 94][row], color = row === 2 ? near : far;
+    ctx.save();
+    ctx.globalAlpha = [.38, .68, .87][row];
+    for (let i = 0; i < w / size + 1; i++) {
+      const x = i * size - 19, seed = i * 43 + row * 73;
+      const roof = h - h * (.22 - row * .065 + seed % 97 * .0016);
+      box(x, roof, size - 3, h - roof, color);
+      box(x, roof, size * .29, h - roof, '#29356033');
+      box(x - 1, roof - 2, size, 4, color);
+      box(x + 4, roof - 10, 18, 8, color);
+      if (i % 3 === 1) {
+        box(x + 16, roof - 39, 2, 32, color);
+        box(x + 8, roof - 32, 18, 2, color);
+      } else if (row && i % 3 === 0) {
+        for (const j of [32, 45]) box(x + j, roof - 16, 3, 16, color);
+        box(x + 29, roof - 28, 22, 18, color);
+        shape(color, x + 26, roof - 28, x + 40, roof - 37, x + 54, roof - 28);
+      }
+      if (!row) continue;
+      for (let a = 7; a < size - 10; a += 14) {
+        for (let y = 10; y < h - roof - 16; y += 17) {
+          const lit = (a * 3 + y * i + y + seed) % 13 < 3;
+          box(x + a, roof + y, 7, 9, lit ? '#ffe4a3' : '#28375c55');
+          box(x + a, roof + y, 7, 2, '#fff3d330');
+        }
+      }
+    }
+    ctx.restore();
+  }
+
+  for (let i = -1; i <= w / 39 + 1; i++) {
+    const x = i * 39, r = 18 + i * 17 % 26;
+    circle(x, h - 18, r, shade);
+    circle(x + 6, h - 25, r * .8, leaves);
+    circle(x - 10, h - 18, r * .7, leaves);
+    circle(x + 17, h - 9, r * .63, shade);
+    circle(x, h, r * .75, shade);
+  }
+  for (const side of [-1, 1]) {
+    ctx.save();
+    ctx.translate(side < 0 ? 16 : w - 16, h);
+    ctx.scale(-side, 1);
+    line(ink, 5, 0, 0, 0, -106, 9, -115, 29, -115);
+    box(18, -118, 26, 6, ink);
+    box(20, -112, 22, 4, '#ffe296');
+    glow(31, -108, 31, '#ffdc7f99');
+    for (let x = -10; x < w * .5; x += 32) box(x, -21, 3, 22, ink);
+    box(-16, -24, w * .5, 4, ink);
+    box(-16, -16, w * .5, 2, ink);
+    ctx.restore();
+  }
+}
+
 function background(time) {
-  const [skyTop, horizon, leaves, shade] = landscapes[season];
+  const [skyTop, horizon, leaves, , far, near] = landscapes[season];
   const sky = ctx.createLinearGradient(0, 0, 0, ground);
   sky.addColorStop(0, skyTop);
-  sky.addColorStop(1, horizon);
+  sky.addColorStop(.52, season === 2 ? '#f5907d' : season === 3 ? '#a7bced' : '#8cd7ed');
+  sky.addColorStop(.77, horizon);
   box(0, 0, width, ground, sky);
-
-  const unit = Math.min(1.3, width / 740, ground / 410);
+  const unit = Math.min(1.5, width / 460, ground / 456);
   ctx.save();
   ctx.scale(unit, unit);
   const w = width / unit, h = ground / unit;
-  for (const [x, y, s] of [[.11,.36,1], [.32,.22,.52], [.76,.31,.8], [.94,.5,.5], [.03,.58,.5]]) {
+  if (!active('heat') && !active('sand') && !active('drought')) {
+    const x = w * .73, y = h * .28;
+    glow(x, y, 186, '#ffeb9bde');
+    circle(x, y, 58, '#fff7b736');
+    circle(x, y, 41, '#ffffdb');
+  }
+  for (let i = 0; i < w / 105 + 3; i++) {
+    const x = (w * .11 + i * 231 + time * (4 + i % 3) + 160) % (w + 320) - 160;
+    const y = h * (.26 + (i * 17 % 41) / 100);
+    const s = 1.3 - i % 4 * .2;
     ctx.save();
-    ctx.translate(x * w, y * h);
+    ctx.translate(x, y);
     ctx.scale(s, s);
-    circle(-34, -18, 19, 'white');
-    circle(-5, -31, 32, 'white');
-    circle(26, -21, 21, 'white');
-    circle(45, -12, 12, 'white');
-    box(-34, -18, 79, 19, 'white');
+    ctx.globalAlpha = .85;
+    for (const [cx, r] of [[-49, 14], [-19, 28], [13, 21], [36, 11]]) {
+      circle(cx, -r * .7, r, '#fff9e6');
+      circle(cx - 3, -r * .45, r * .94, horizon);
+    }
+    box(-76, -6, 154, 11, horizon);
+    box(-95, 4, 149, 4, '#fff9e6');
+    box(-32, 16, 129, 3, '#fff8dfc9');
+    box(67, 3, 29, 2, '#fff8dfc9');
     ctx.restore();
   }
-  for (const [x, y] of [[.21,.46], [.24,.43], [.85,.39]]) {
-    const bx = w * x, by = h * y;
-    line('#698faf', 2, bx - 8, by - 3, bx - 3, by - 2, bx, by + 1, bx + 3, by - 2, bx + 8, by - 3);
+  for (let i = 0; i < 5; i++) {
+    const bx = (time * 18 + w * .28 + 29 * i) % (w + 80) - 40;
+    const by = h * .36 + Math.sin(i * 5 + time) * 7 - i * 9;
+    const wing = 4 * Math.sin(time * 6 + i);
+    line(near, 2, bx - 7, by + wing, bx - 3, by - 2, bx, by + 1, bx + 3, by - 2, bx + 7, by + wing);
   }
-  for (let row = 0; row < 2; row++) {
-    const color = row ? '#aacbdc' : '#c7e1ef';
-    const size = row ? 66 : 52;
-    for (let i = 0; i < w / size + 1; i++) {
-      const x = i * size - 15;
-      const roof = h - (row ? 26 : 86) - (i * 43 + row * 73) % 97;
-      box(x, roof, size - 3, h - roof, color);
-      if (i % 3) box(x + 7, roof - 9, 21, 10, color);
-      if (i % 4 === 1) box(x + 18, roof - 29, 2, 24, color);
-      for (let a = x + 7; a < x + size - 10; a += 13) {
-        for (let y = roof + 10; y < h; y += 18) box(a, y, 7, 10, '#effaff55');
-      }
-    }
-  }
-  for (let i = 0; i <= w / 30 + 1; i++) {
-    const x = i * 30, r = 18 + i * 17 % 23;
-    circle(x, h - 4, r, leaves);
-    circle(x + 18, h, r * .68, shade);
+  skyline(w, h, time);
+  for (let i = 0; i < 26; i++) {
+    const x = (time * 14 + i * 53 + Math.cos(i + time) * 12 + w) % w;
+    const y = (time * (15 + i % 6) + i * 157) % h;
+    box(x, y, season === 2 ? 6 : 3, 2.7, season === 2 ? leaves : season === 3 ? '#fff' : '#fffbc389');
   }
   ctx.restore();
 
@@ -1357,16 +1584,13 @@ function background(time) {
       line('#ffffffcc', 2, x, y, x + gust * 95, y - 4);
     }
   }
-  ctx.save();
-  ctx.translate(center + base * scale, ground);
-  ctx.scale(unit, unit);
-  for (const side of [-1, 1]) {
-    const x = side * Math.min(w * .41, 356);
-    for (const j of [-22, 22]) box(x + j - 3, -26, 6, 26, '#637789', 2);
-    box(x - 32, -30, 64, 15, '#fff7de', 2);
-    for (let j = -26; j < 26; j += 16) line('#fa873c', 7, x + j, -17, x + j + 6, -28);
+  if (active('quake') || active('slide')) {
+    for (let i = 0; i < 28; i++) {
+      const t = (time * 1.8 + i * .29) % 1;
+      circle(center + (i % 2 ? 1 : -1) * (110 + t * 80 + i % 5 * 10) * scale, ground - t * 36,
+        3 + t * 11, '#ffd3a358');
+    }
   }
-  ctx.restore();
   box(0, ground, width, height - ground, '#334c61');
   box(0, ground, width, 10, '#8296a3');
   box(0, ground, width, 3, ink);
@@ -1378,12 +1602,12 @@ function background(time) {
   }
 }
 
-function drawPart(p) {
+function drawPart(p, lit = false) {
   const x = -p.w / 2, y = -p.h / 2;
   const smart = p.type === 'smart';
   if (p.kind === 'window' && (smart || p.type === 'monolith')) {
     box(x, y, p.w, p.h, smart ? '#1b627d' : '#4b8db0', 3);
-    box(x + 2, y + 2, p.w - 4, p.h * .55, smart ? '#36b7bc' : '#8ed6ed');
+    box(x + 2, y + 2, p.w - 4, p.h * .55, lit ? '#ffd896' : smart ? '#36b7bc' : '#8ed6ed');
     for (let j = 0; j < 3; j++) {
       const start = x + j * p.w / 3;
       line('#ceffff88', 5, start + 5, y + 29, start + 15, y + 8);
@@ -1392,10 +1616,22 @@ function drawPart(p) {
     box(x, -y - 5, p.w, 5, smart ? '#83fff0' : '#ffcc83', 1.5);
   } else if (p.kind === 'window') {
     box(x, y, p.w, p.h, '#fff5db', 2.5);
-    box(x + 4, y + 4, p.w - 8, p.h - 8, '#7ac2e7', 1.6);
-    line('#c4efff', 4, x + 7, y + 21, x + 17, y + 7);
-    line('#c4efff', 3, 5, y + 22, 15, y + 8);
+    const pane = ctx.createLinearGradient(0, y, 0, -y);
+    pane.addColorStop(0, lit ? '#ff9b59' : '#3776a8');
+    pane.addColorStop(1, lit ? '#ffedaa' : '#84d6ee');
+    box(x + 4, y + 4, p.w - 8, p.h - 8, pane, 1.6);
+    if (lit) {
+      for (const side of [-1, 1]) {
+        const a = (x + 4) * side;
+        shape('#bc4c49', a, y + 4, a + side * 12, y + 4, a + side * 4, 3, a + side * 7, -y - 4, a, -y - 4);
+        box(a, 2, 5 * side, 2, '#fff0b0');
+      }
+    } else {
+      line('#c4efff99', 5, x + 7, y + 23, x + 17, y + 7);
+      line('#c4efff99', 3, 5, y + 22, 15, y + 8);
+    }
     box(-2, y + 4, 4, p.h - 8, '#fff5db', 1.3);
+    box(x + 3, y + 15, p.w - 6, 3, '#fff5db', 1);
     box(x - 3, -y - 2, p.w + 6, 5, '#fff5db', 2);
   } else if (p.kind === 'branch') {
     line('#683f31', 9, -23, 8, 24, -6);
@@ -1422,7 +1658,7 @@ function drawPart(p) {
     circle(-8, 0, 10, ink);
     circle(-8, 0, 8, '#98adbb');
     for (let n = 0; n < 3; n++) {
-      const a = n * Math.PI * 2 / 3;
+      const a = n * Math.PI * 2 / 3 + (climate.summer ? sceneTime * 6 : 0);
       line(ink, 3, -8, 0, -8 + 7 * Math.cos(a), 7 * Math.sin(a));
       box(6, n * 4 - 6, 12, 2, '#668398');
     }
@@ -1480,20 +1716,363 @@ function facade(f) {
   for (let row = 0; row < 8; row++) {
     const y = -119 + row * 14;
     box(-128, y, 256, 2, wood ? '#bf814d' : '#a84a37');
+    box(-127, y + 2, 254, 1.4, wood ? '#ffe2a2' : '#ff996a');
+    if (wood) {
+      for (let n = 0; n < 6; n++) box((n * 67 + row * 53) % 228 - 120, y + 6 + n % 5, 6 + n * 2, 1, '#b16a3b66');
+    }
     for (let j = -129 + row % 2 * (wood ? 45 : 14); j < 127; j += wood ? 93 : 28) {
       box(j, y, 2, 14, wood ? '#bf814d' : '#a84a37');
       if (wood) box(j + 5, y + 7, 2, 2, '#a36640');
     }
   }
   if (wood) {
-    for (const x of [-129,-52,29,120]) box(x, -118, 9, 113, '#cf854c', 1.6);
+    for (const x of [-129, -52, 29, 120]) {
+      box(x - 4, -114, 7, 105, '#713b4144');
+      box(x, -118, 9, 113, '#b7653d', 1.6);
+      box(x + 6, -113, 2, 104, '#f6b967');
+      for (const y of [-104, -17]) circle(x + 4, y, 1.8, ink);
+    }
   } else {
     box(-122, -119, 8, 116, '#889eac', 2);
   }
 }
 
+// Поза задаётся в координатах стоп. Локально житель смотрит влево.
+const outfits = [
+  ['#f69d25', '#b24d28', '#ffcc98', '#493044'],
+  ['#24bea7', '#166977', '#af6548', '#281f36'],
+  ['#e95255', '#a42d51', '#ffe1af', '#a64235'],
+  ['#7e7beb', '#4f498c', '#ec9e6d', '#493857'],
+  ['#55a9e3', '#245590', '#f7be88', '#ece7d9']
+];
+
+function person(r, pose, t) {
+  const [shirt, shadow, skin, hair] = outfits[r.look];
+  const sit = pose === 'tv' || pose === 'type';
+  const walking = pose === 'walk';
+  const duck = pose === 'duck';
+  const cold = pose === 'cold';
+  const panic = pose === 'panic';
+  const beat = Math.sin(t * (walking ? 15 : cold ? 24 : 3.2));
+  const hip = (sit ? -16 : duck ? -9 : -21) - (walking ? Math.abs(beat) * 3 : 0);
+  const shoulder = hip + (duck ? -9 : -15) + beat;
+  const lean = duck ? -5 : walking ? -4 : cold ? beat * 1.8 : 0;
+  ctx.save();
+  ctx.lineJoin = ctx.lineCap = 'round';
+  for (const side of [-1, 1]) {
+    const foot = sit || duck ? -10 + 3 * side : side * (walking ? beat * 10 : 5);
+    const knee = sit || duck ? foot - 3 : foot * .55 - 2;
+    const leg = [side * 3, hip, knee, sit ? hip + 1 : hip * .59, foot, -3];
+    line(ink, 7, ...leg);
+    line(side === 1 ? '#455478' : '#343754', 3.5, ...leg);
+    line(ink, 5, foot, -2, foot - 4, -2);
+    line('#fff0cb', 1.4, foot + 1, -1, foot - 5, -1);
+  }
+  line(ink, 16, 0, hip - 2, lean, shoulder + 1);
+  line(shirt, 12, 0, hip - 2, lean, shoulder + 1);
+  line(shadow, 4, 4, hip - 1, lean + 4, shoulder + 2);
+  line('#ffe9b6', 2, lean - 4, shoulder + 5, lean + 2, shoulder + 5);
+  // Голова, причёска и мимика.
+  ctx.save();
+  ctx.translate(lean - 1, shoulder - 11);
+  ctx.rotate(cold ? -.16 : pose === 'tv' ? .13 : -.065 + beat * .035);
+  if (r.look === 1 || r.look === 2) {
+    circle(8, r.look === 1 ? -7 : 4, 6, ink);
+    circle(8, r.look === 1 ? -7 : 4, 4.5, hair);
+  }
+  circle(0, -1, 10.5, ink);
+  circle(0, -1, 9, hair);
+  box(-9, -3, 14, 11, skin, 1.7);
+  box(-9, -4, 13, 5, skin);
+  circle(4, 3, 2.8, skin);
+  shape(hair, -9, -4, -7, -7, 7, -6, 6, 1, 3, 2, 0, -4, -5, -2, -4, -5);
+  if (r.look === 0) {
+    shape(hair, -8, -5, -10, -11, -3, -9, -1, -14, 4, -8, 8, -9, 6, -5);
+    line('#8d5351', 1.5, -6, -7, -3, -7);
+  }
+  if (r.look === 3) {
+    line(ink, 5, -11, -5, 6, -5);
+    line(shirt, 2, -11, -5, 6, -5);
+  }
+  if (r.look === 4) {
+    box(-9, -3, 8, 6, '#acc7d7', 1.5);
+    line(ink, 1, -1, -1, 4, -1);
+  }
+  if (r.hp < 76) line('#fffbea', 3, -8, -5, 7, -2);
+  if (pose === 'sleep' || t % 3.7 < .13 || duck) line(ink, 1.5, -7, 1, -4, 1);
+  else box(-6, -1, 2.2, 3.6, ink);
+  box(-3, 3, 3, 1.7, '#ec7a65');
+  if (panic || cold || walking) circle(-7, 5, 1.5, ink);
+  ctx.restore();
+
+  let x = -6, y = hip + 1;
+  if (pose === 'tv') {
+    x = -17; y = shoulder + 6 + beat * 2;
+    line(ink, 4, x - 5, y - 3, x + 3, y);
+    circle(x - 5, y - 4, 1, '#ff7153');
+  } else if (pose === 'type') {
+    x = -19 + beat; y = -29 + 1.3 * Math.sin(t * 15);
+  } else if (pose === 'cook') {
+    x = -19 + beat * 4; y = -43 + Math.cos(t * 3.2) * 2;
+    line(ink, 2.6, x + 1, y - 3, -31 + beat * 4, -33);
+  } else if (pose === 'water') {
+    x = -15; y = shoulder + 2 + beat * 2;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(-.25 + .24 * beat);
+    line(ink, 5, -8, 6, -17, -1);
+    line('#63c7df', 2, -8, 6, -17, -1);
+    box(-12, 0, 13, 10, '#63c7df', 1.8);
+    if (beat < .4) {
+      for (let j = 0; j < 3; j++) circle(-17 + j, (t * 42 + j * 5) % 14, 1.3, '#c6ffff');
+    }
+    ctx.restore();
+  } else if (pose === 'fight') {
+    x = -12; y = -34 + beat * 3;
+    box(-14, -30, 9, 18, '#fb5136', 2);
+    box(-13, -24, 7, 5, '#fff3b7');
+    line(ink, 4, -10, -27, -12, y, -20, y);
+    for (let n = 0; n < 9; n++) {
+      const k = (t * 2.5 + n * .13) % 1;
+      circle(-21 - k * 36, y + k * k * 18 + Math.sin(n * 8) * k * 7, 1.6 + k * 3, '#c4f6ffcf');
+    }
+  } else if (duck || panic || pose === 'hot') {
+    x = duck ? 1 : -8; y = shoulder - 17 + beat;
+    if (pose === 'hot') circle(8, shoulder - 11 + t * 11 % 12, 1.8, '#b7f4ff');
+  } else if (cold) {
+    x = -8; y = shoulder + 1;
+  } else if (walking) x = 9 * beat;
+  const elbow = panic || duck || pose === 'hot' ? 10 : walking ? x - 2 : x * .38;
+  const arm = [lean + 3, shoulder + 3, elbow, shoulder + (duck || panic ? -4 : 10), x, y];
+  line(ink, 7, ...arm);
+  line(shadow, 4.2, ...arm);
+  circle(x, y, 2.6, skin);
+  ctx.restore();
+}
+
+function plant(x, y, s) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(s, s);
+  for (let i = -2; i < 3; i++) {
+    const h = 30 - Math.abs(i * 6);
+    line('#285249', 2, 0, -7, i * 5, -h);
+    shape(i % 2 ? '#36a477' : '#86cb59', 0, -10, i * 5 - 4, -h + 4, i * 7, -h - 3, i * 5 + 4, -h + 3);
+  }
+  box(-7, -10, 14, 10, '#c26045', 1.8);
+  box(-9, -12, 18, 4, '#ffa963', 1.5);
+  ctx.restore();
+}
+
+const activities = ['tv', 'cook', 'water', 'type', 'sleep'];
+const interiors = [
+  ['#ffd087', '#ad5843', '#804537'], ['#9de2cb', '#428790', '#28546d'],
+  ['#f5ac99', '#b65868', '#713c55'], ['#9dbceb', '#5a6bab', '#393c73'],
+  ['#c7ace5', '#865d9f', '#523b70']
+];
+
+function room(action, powered, t) {
+  const [wall, trim, dark] = interiors[activities.indexOf(action)];
+  box(-50, -96, 100, 91, wall);
+  for (let x = -46; x < 50; x += 8) box(x, -96, 2, 60, '#fff3d941');
+  box(-50, -36, 100, 27, trim);
+  box(-50, -38, 100, 4, dark);
+  box(-50, -12, 100, 4, dark);
+  // Окно с занавесками и светом на стене.
+  box(6, -84, 34, 39, dark, 2);
+  box(9, -81, 28, 33, '#78b6db');
+  box(9, -64, 28, 16, '#ffd4ad');
+  box(13, -60, 6, 12, '#9385ae');
+  box(26, -57, 8, 9, '#776f9e');
+  box(21, -81, 3, 33, '#fff3d3');
+  box(9, -70, 28, 3, '#fff3d3');
+  for (const x of [3, 35]) {
+    shape(trim, x, -84, x + 10, -84, x + 5, -63, x + 8, -44, x, -44);
+    box(x, -63, 6, 2, '#fff0bd');
+  }
+  box(1, -87, 44, 4, dark);
+  shape('#fff2bb33', 9, -46, 37, -46, 12, -9, -27, -9);
+  box(-44, 0, 87, 6, trim);
+  box(-41, 2, 81, 1, wall);
+  if (action === 'cook') {
+    for (let x = -44; x < -5; x += 21) {
+      box(x, -84, 20, 23, '#fff3c9', 1.8);
+      box(x + 2, -66, 16, 4, '#dfab77');
+      circle(x + 14, -69, 1.5, dark);
+    }
+    box(-44, -30, 40, 30, '#ffefc2', 2);
+    box(-40, -20, 31, 16, dark, 1.5);
+    for (let x = -38; x < -5; x += 8) circle(x, -25, 2, dark);
+    line(ink, 3, -37, -37, -5, -37);
+    box(-33, -40, 23, 10, '#f26941', 1.8);
+    box(-30, -39, 15, 2, '#ffce88');
+    if (powered) for (let j = 0; j < 3; j++) {
+      const k = (t + j / 3) % 1;
+      circle(-26 + j * 5 + Math.sin(k * 6) * 2, -42 - k * 15, 1 + k * 2.4, '#fffbebe0');
+    }
+  } else {
+    box(-43, -83, 27, 21, '#fff0c1', 1.6);
+    box(-40, -80, 21, 15, trim);
+    circle(-34, -76, 3, '#ffd66e');
+    shape(dark, -40, -65, -28, -75, -19, -65);
+    if (action === 'water') {
+      box(-44, -45, 37, 4, dark);
+      plant(-35, -45, .57);
+      plant(-21, -45, .43);
+      plant(-27, 0, .95);
+      plant(-9, 0, .6);
+      plant(39, 0, 1.25);
+    } else if (action === 'sleep') {
+      box(-43, -18, 83, 18, dark, 2);
+      box(-42, -24, 80, 12, '#ffe3b4', 2);
+      box(12, -30, 25, 7, '#fffbe6', 1.6);
+      box(37, -38, 6, 38, trim, 2);
+    } else {
+      const tv = action === 'tv';
+      const y = tv ? -19 : -27;
+      for (const x of [-40, -9]) box(x, y, 4, -y, dark, 1);
+      box(-44, y - 2, 44, 5, '#ffc281', 1.7);
+      box(-30, y - 10, 5, 9, ink);
+      box(-43, y - 32, 31, 27, '#505576', 2);
+      box(-40, y - 29, 24, 20, !powered ? ink : tv ? '#45e4ed' : '#272e55');
+      if (powered) {
+        if (tv) {
+          shape('#2175ab', -40, -9 + y, -26, -24 + y, -16, -9 + y);
+          circle(-29 + Math.sin(t * 3) * 6, y - 22, 4, '#fff083');
+        } else {
+          for (let j = 0; j < 4; j++) box(-38, y - 26 + j * 4, 6 + (j * 7 + Math.floor(t * 5)) % 13, 1.8, j % 2 ? '#fbd679' : '#60f5dc');
+        }
+        glow(-24, y - 19, 34, '#79faff66');
+      }
+      box(1, -18, 33, 17, trim, 2);
+      box(23, -35, 13, 34, trim, 2);
+      box(0, -18, 25, 5, wall, 1.6);
+    }
+  }
+
+  line(dark, 2, -4, -98, -4, -83);
+  shape(dark, -15, -77, -9, -86, 1, -86, 7, -77);
+  if (powered) {
+    circle(-4, -77, 3, '#fffbe8');
+    glow(-4, -75, 38, '#ffdf76c9');
+    shape('#fff4ab38', -13, -77, 5, -77, 27, -17, -39, -17);
+  }
+}
+
+function interior(f, i, time) {
+  const count = f.residents.length;
+  const level = levels.indexOf(f.type);
+  const first = (i * 2 + level) % activities.length;
+  const powered = !f.blackout && count > 0;
+  box(-129, -115, 258, 107, '#473654');
+  box(-125, -26, 250, 18, level < 2 ? '#c88057' : '#dfba99');
+  for (let x = -115; x < 125; x += 16) box(x, -25, 2, 17, '#77385241');
+  for (const side of [-1, 1]) {
+    const action = activities[(first + (side === 1 ? 1 : 0)) % 5];
+    ctx.save();
+    ctx.translate(75 * side, -16);
+    ctx.scale(-side, 1);
+    room(action, powered, time);
+    ctx.restore();
+    box(25 * side - 3, -114, 6, 105, f.mat.color, 1.8);
+  }
+  box(-21, -112, 42, 87, '#a56956');
+  box(-16, -69, 32, 44, '#72434c', 2);
+  box(-13, -65, 26, 36, '#915154');
+  circle(8, -47, 2.4, '#ffd871');
+  circle(0, -88, 14, ink);
+  circle(0, -88, 12, '#ffeab5');
+  line(ink, 2, -6, -91, 0, -88, 3, -96);
+  line('#c95552', 1.2, 0, -88, 9 * Math.sin(time), -88 - 9 * Math.cos(time));
+  if (f.gear.heating) {
+    for (let j = -16; j <= 16; j += 8) box(j - 3, -39, 6, 19, '#ffa054', 1.3);
+    glow(0, -28, 26, '#ffb859ba');
+  }
+  box(-127, -114, 254, 7, '#211c393d');
+  if (!powered) box(-127, -114, 254, 106, '#17234755');
+  if (f.burning) glow(0, -22, 105, '#ff7627c7');
+
+  const water = (hazard?.water || 0) - i;
+  const danger = hazard && !active('breeze');
+  for (const [j, r] of f.residents.entries()) {
+    const t = time + i * 1.3 + j * 2.1 + r.look * .63;
+    let x = [-62, 62, 0, -106, 106, -31, 31][j];
+    let y = j < 2 ? -16 : -11;
+    let size = j < 2 ? 1 : .86;
+    let face = x > 0 ? -1 : 1;
+    let pose = j < 2 ? activities[(first + j) % 5] : 'idle';
+    if (count > 7) {
+      // На густонаселённых этажах оставляем место каждому.
+      x = (j - (count - 1) / 2) * 233 / count;
+      size = Math.min(.86, 8.5 / count);
+      face = j % 2 ? -1 : 1;
+      pose = 'idle';
+    }
+    if (danger) {
+      const roomX = x;
+      if (water > .03) {
+        pose = 'walk';
+        face = x > 0 ? 1 : -1;
+        x *= .8 + .1 * Math.sin(t * 3);
+        y -= Math.min(42, water * 95) + 3 * Math.sin(t * 5);
+      } else if (f.burning) {
+        pose = j < 2 ? 'fight' : 'panic';
+        face = x > 0 ? 1 : -1;
+      } else if (active('quake') || active('slide')) {
+        pose = 'duck';
+      } else if (active('frost') || active('snow')) {
+        pose = 'cold';
+        x *= count <= 4 ? .45 : .9;
+      } else if (active('heat') || active('drought')) {
+        pose = cooling(f) ? 'idle' : 'hot';
+      } else if (active('wind') || active('hail') || active('sand') || active('tornado') || f.blackout || hazard.flash > hazard.t) {
+        pose = 'panic';
+        x *= count <= 4 ? .62 : .9;
+      }
+      if (roomX !== x && hazard.t < .65) {
+        x = roomX + (x - roomX) * hazard.t / .65;
+        pose = 'walk';
+        face = roomX > 0 ? 1 : -1;
+      }
+    }
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(face * size, size);
+    if (pose === 'sleep') {
+      ctx.translate(-33, -32);
+      ctx.rotate(Math.PI / 2);
+    }
+    person(r, pose, t);
+    ctx.restore();
+    if (pose === 'sleep') {
+      ctx.save();
+      ctx.translate(x - 13 * face, y);
+      ctx.scale(face, 1);
+      box(-41, -42, 51, 30, '#796aaf', 2);
+      box(3, -42, 8, 30, '#efe2fc', 1.6);
+      for (let n = 0; n < 3; n++) {
+        const a = (t * .55 + n / 3) % 1;
+        const b = -47 - a * 25;
+        line('#fffde5', 1.6, 21, b, 26, b, 21, b + 5, 26, b + 5);
+      }
+      ctx.restore();
+    }
+  }
+  if (f.wet && (active('rain') || active('acid'))) {
+    for (let j = 0; j < 9; j++) {
+      const y = -112 + (time * 150 + j * 74) % 91;
+      box(-112 + j * 27, y, 1.6, 6, '#beefffca');
+    }
+  }
+}
+
 function drawFire(f) {
-  const time = hazard.t, size = Math.min(1, f.burning);
+  const time = hazard.t, size = Math.min(1, f.burning) * (1 - .5 * cutaway);
+  for (let j = 0; j < 19; j++) {
+    const k = (time * .83 + j * .23) % 1;
+    const x = (j * 83 % 220) - 110 + k * gust * 42;
+    box(x, -25 - k * 83, 2, 5, j % 3 ? '#ff8b38' : '#ffe97c');
+  }
   for (let n = 0; n < 9; n++) {
     const age = (time * .74 + n * .17) % 1;
     ctx.globalAlpha = (1 - age) * size * .65;
@@ -1536,32 +2115,84 @@ function drawShutter(p) {
   box(left + 1, top - 2, (p.w - 2) * p.shutter / shutterStrength, 3, '#90ffd9');
 }
 
-function drawFloor(f, i) {
-  ctx.save();
-  ctx.translate(f.x, -i * H);
-  ctx.transform(1, 0, -(f.strain || 0) / H * .65, 1, 0, 0);
-  ctx.translate(-(f.strain || 0) * .65, 0);
-  box(-130, -124, W, H, f.mat.color, 3);
+function exterior(f, i, time) {
   facade(f);
-  box(-134, -124, 268, 10, '#668397', 3);
-  box(-131, -114, 262, 5, '#24344833');
-  box(-130, -8, 260, 8, '#667e8d', 2.5);
+  shape('#6736522e', -128, -114, 95, -114, 28, -8, -128, -8);
+  box(-129, -114, 258, 8, '#24344844');
+  const occupied = f.residents.length > 0;
   for (const p of f.parts) {
-    if (p.kind === 'window') box(p.x - p.w / 2, p.y - p.h / 2, p.w, p.h, '#344758', 2);
+    if (p.kind === 'window') {
+      box(p.x - p.w / 2 - 3, p.y - p.h / 2 + 5, p.w + 3, p.h + 3, '#4d344c55');
+      box(p.x - p.w / 2, p.y - p.h / 2, p.w, p.h, '#344758', 2);
+    }
     if (p.kind === 'ac') line(ink, 3, p.x - 15, p.y - 20, p.x - 15, p.y, p.x, p.y);
     if (p.loose) continue;
     ctx.save();
     ctx.translate(p.x + p.dx, p.y);
     ctx.rotate(p.dx * .014);
-    drawPart(p);
+    if (p.kind === 'balcony' && occupied && !hazard && !f.parts[1].loose) {
+      const t = (time + i * 5) % 16;
+      if (t < 10) {
+        ctx.save();
+        ctx.translate(-10 + 20 * Math.sin(t * .31), p.h / 2 - 8);
+        ctx.scale(t < 5 ? -.93 : .93, .93);
+        person(f.residents[0], 'idle', time);
+        ctx.restore();
+      }
+    }
+    drawPart(p, occupied && !f.blackout && p !== f.parts[i % 2 ? 0 : 2]);
     if (p.shutter) drawShutter(p);
+    if (p.kind === 'window' && p.strength < p.initialStrength * .45 && !(p.shutter && hazard?.shutters)) {
+      line('#efffff', 1.6, -16, -12, -9, -5, -12, 4, -5, 9);
+      line('#efffff', 1.2, -9, -5, -2, -7, 5, -11);
+    }
+    if (occupied && p.kind === 'balcony' && f.type !== 'smart') {
+      plant(-p.w / 2 + 11, -p.h / 2 + 9, .74);
+      box(-p.w / 2, -p.h / 2 + 1, 23, 9, '#e5734f', 1.8);
+      for (let j = 0; j < 3; j++) circle(-p.w / 2 + 5 + j * 6, -p.h / 2 - 7 + j % 2 * 3, 2.7, '#ffe168');
+    }
     ctx.restore();
+  }
+  if (f.type === 'wood' && occupied && !f.gear.ac) {
+    line(ink, 1.7, 34, -45, 70, -40, 124, -46);
+    for (let j = 0; j < 4; j++) {
+      ctx.save();
+      ctx.translate(42 + j * 19, -43 + (j === 1 ? 3 : 1));
+      ctx.rotate(Math.sin(time * 2.4 + j) * .09 - gust * .43);
+      box(0, 0, 13, j % 2 ? 17 : 23, ['#ef5760', '#fff5cb', '#4b98b7', '#ffe8c9'][j], 1.5);
+      box(1, 12, 11, 2, j % 2 ? '#fbb661' : '#fff3d4');
+      box(2, -3, 3, 6, ink);
+      ctx.restore();
+    }
   }
   if (f.gear.heating) {
     const x = f.type === 'panel' && f.gear.ac ? -53 : -123;
     line(ink, 7, x, -11, x, -33, x + 12, -33, x + 12, -11);
     line('#ff9144', 3, x, -11, x, -33, x + 12, -33, x + 12, -11);
   }
+}
+
+function drawFloor(f, i) {
+  ctx.save();
+  ctx.translate(f.x, -i * H);
+  ctx.transform(1, 0, -(f.strain || 0) / H * .65, 1, 0, 0);
+  ctx.translate(-(f.strain || 0) * .65, 0);
+  box(-130, -124, W, H, f.mat.color, 3);
+  if (cutaway < 1) exterior(f, i, sceneTime);
+  if (cutaway > 0) {
+    ctx.save();
+    const edge = -130 + W * cutaway;
+    ctx.beginPath();
+    ctx.rect(-129, -115, W * cutaway, 108);
+    ctx.clip();
+    interior(f, i, sceneTime);
+    ctx.restore();
+    if (cutaway < 1) box(edge, -114, 3, 106, '#fff3ae');
+  }
+  box(-134, -124, 268, 10, '#45617c', 3);
+  box(-133, -123, 266, 3, '#90bfd1');
+  box(-130, -8, 260, 8, '#364962', 2.5);
+  box(-129, -7, 258, 2, '#8294a0');
   if (!i && house.pumps) {
     line(ink, 9, -124, -13, -150, -13, -150, -5);
     line('#59cae3', 5, -124, -13, -150, -13, -150, -5);
@@ -1618,17 +2249,51 @@ function drawFloor(f, i) {
       line(ink, 4, 94, -124, 94, -158);
       circle(94, -158, 5, '#f0802c');
     }
+    if (!house.solar && !snow && !f.roof) {
+      box(-116, -143, 21, 18, '#b9684b', 2.5);
+      box(-119, -147, 27, 6, '#53667e', 2);
+      box(-115, -135, 19, 2, '#ffc981');
+      if (f.residents.length && !f.burning) {
+        for (let j = 0; j < 6; j++) {
+          const k = (sceneTime * .39 + j / 6) % 1;
+          ctx.save();
+          ctx.globalAlpha *= .54 * (1 - k);
+          circle(-105 + Math.sin(k * 8) * 5 + k * (18 + gust * 60), -150 - k * 58, 4 + k * 11, '#fff9ee');
+          ctx.restore();
+        }
+      }
+    }
+    if (active('rain') || active('hail') || active('acid')) {
+      for (let j = 0; j < 24; j++) {
+        const k = (sceneTime * 4 + j * .29) % 1;
+        const x = (j * 73 % 245) - 123 + 6 * k;
+        const y = -126 - k * (1 - k) * (active('hail') ? 68 : 29);
+        circle(x, y, 2 - k, active('acid') ? '#dcff6c' : '#ebffff');
+      }
+    }
   }
   if (f.burning) drawFire(f);
+  const age = sceneTime - f.built;
+  if (age >= 0 && age < .62) {
+    const k = age / .62;
+    ctx.globalAlpha *= 1 - k;
+    for (let j = 0; j < 20; j++) {
+      const x = (j * 67 % 254 - 127) * (1 + k * .2);
+      const y = -13 - k * (1 - k) * (40 + j % 5 * 60);
+      line('#fff2ac', 3, x - 4, y, x + 4, y);
+      line('#fff2ac', 3, x, y - 4, x, y + 4);
+    }
+  }
   ctx.restore();
   if (H * scale < 25) return;
-  const x = f.x - W / 2 - 26 / scale;
+  const x = f.x - W / 2 - 22 / scale;
   ctx.save();
   ctx.translate(x, -(i + .5) * H);
   ctx.scale(1 / scale, 1 / scale);
   ctx.font = 'bold 15px Arial';
   ctx.textAlign = 'center';
-  ctx.fillStyle = ink;
+  box(-16, -16, 34, 30, ink);
+  ctx.fillStyle = '#fff6db';
   ctx.fillText(String(i + 1).padStart(2, '0'), 1, 0);
   box(-14, 6, 30, 6, ink);
   box(-13, 7, 28 * health, 4, health > .6 ? '#6fe097' : health > .3 ? '#ffb55a' : '#ff6954');
@@ -1636,7 +2301,8 @@ function drawFloor(f, i) {
 }
 
 function draw(time) {
-  background(time);
+  sceneTime = reducedMotion.matches && !hazard ? 0 : time;
+  background(sceneTime);
   ctx.save();
   ctx.translate(center, ground);
   ctx.scale(scale, scale);
@@ -1678,6 +2344,7 @@ function draw(time) {
   }
   ctx.restore();
   if (hazard) {
+    weatherSounds();
     foreground(time);
     $('timer').textContent = Math.ceil(hazard.duration - hazard.t) + ' с';
     $('bar').style.width = (100 - 100 * hazard.t / hazard.duration) + '%';
@@ -1685,20 +2352,27 @@ function draw(time) {
   }
 }
 
-let previous = 0, accumulator = 0;
+let previous = 0, accumulator = 0, lastDraw = 0;
 function frame(now) {
   requestAnimationFrame(frame);
-  accumulator += Math.min(.1, (now - previous) / 1000);
+  const delta = Math.min(.1, (now - previous) / 1000);
   previous = now;
-  if (!dirty && !hazard && !debris.length && !floors.some(f => Math.abs(f.v) + Math.abs(f.x) > .01)) {
+  const target = inside ? 1 : 0;
+  cutaway = reducedMotion.matches ? target : cutaway + clamp(target - cutaway, -delta * 4, delta * 4);
+  const moving = hazard || debris.length || floors.some(f => Math.abs(f.v) + Math.abs(f.x) > .01);
+  if (moving) {
+    accumulator += delta;
+    while (accumulator >= step) {
+      simulate();
+      accumulator -= step;
+    }
+  } else {
     accumulator = 0;
-    return;
-  }
-  while (accumulator >= step) {
-    simulate();
-    accumulator -= step;
+    // В покое физика спит, для быта и облаков достаточно 24 кадров/с.
+    if (!dirty && cutaway === target && (reducedMotion.matches || now - lastDraw < 40)) return;
   }
   draw(now / 1000);
+  lastDraw = now;
   dirty = false;
 }
 
