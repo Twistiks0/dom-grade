@@ -17,14 +17,14 @@ let floors, debris, money, selected, preview, hazard, penalty, base, baseV, gust
 let width, height, ground, scale, center, dirty;
 let message = '';
 
-function floor(type, offset) {
+function floor(type) {
   const mat = materials[type];
   function part(kind, x, y, w, h, mass, strength) {
     return { kind, x, y, w, h, mass, strength: strength * random(.7, 1.3) * mat.mass,
       dx: 0, v: 0, loose: false };
   }
   return {
-    type, mat, offset, x: 0, v: 0, hp: mat.hp, people: mat.people,
+    type, mat, x: 0, v: 0, hp: mat.hp, people: mat.people,
     parts: [
       part('window', -86, -67, 46, 54, .7, 19),
       part('window', -12, -60, 54, 72, .8, 24),
@@ -36,7 +36,7 @@ function floor(type, offset) {
 }
 
 function restart() {
-  floors = [floor('wood', 0)];
+  floors = [floor('wood')];
   debris = [];
   money = 500;
   base = baseV = gust = penalty = 0;
@@ -90,9 +90,7 @@ function refresh() {
     $('hint').textContent = 'Дом обрушился';
   } else if (preview) {
     $('place').textContent = 'Поставить · ' + preview.mat.price + ' $';
-    $('left').disabled = preview.offset <= -60;
-    $('right').disabled = preview.offset >= 60;
-    $('hint').textContent = preview.mat.name + ' · Выбери положение стрелками';
+    $('hint').textContent = 'Этаж ' + (floors.length + 1) + ' · ' + preview.mat.name;
   } else if (f) {
     const cost = repairCost(f);
     $('hint').textContent = 'Этаж ' + (selected + 1) + ' · ' + f.mat.name + ' · Прочность ' + Math.ceil(f.hp) + '/' + f.mat.hp;
@@ -122,15 +120,14 @@ function layout() {
   ground = Math.round($('shop').getBoundingClientRect().top - $('hint').offsetHeight - 14);
   const top = document.querySelector('header').getBoundingClientRect().bottom + 18;
   center = width / 2;
-  const span = Math.max(0, ...floors.map(f => Math.abs(f.offset)), Math.abs(preview?.offset || 0));
-  scale = Math.min(1.46, (width - 100) / (W + 2 * span), (ground - top) / ((floors.length + 1) * H + 18));
+  scale = Math.min(1.46, (width - 100) / W, (ground - top) / ((floors.length + 1) * H + 18));
   scale = Math.max(.05, scale);
   $('targets').replaceChildren();
   if (hazard || preview || !floors.length) return;
-  function target(i, x, click) {
+  function target(i, click) {
     const button = document.createElement('button');
     Object.assign(button.style, {
-      left: center + (x - W / 2) * scale + 'px', top: ground - (i + 1) * H * scale + 'px',
+      left: center - W * scale / 2 + 'px', top: ground - (i + 1) * H * scale + 'px',
       width: W * scale + 'px', height: H * scale + 'px'
     });
     button.onclick = click;
@@ -138,14 +135,14 @@ function layout() {
     return button;
   }
   floors.forEach((f, i) => {
-    const btn = target(i, f.offset, () => {
+    const btn = target(i, () => {
       selected = selected === i ? -1 : i;
       refresh();
     });
     btn.setAttribute('aria-label', 'Этаж ' + (i + 1) + ', ' + f.mat.name);
     if (i === selected) btn.className = 'selected';
   });
-  const add = target(floors.length, 0, () => {
+  const add = target(floors.length, () => {
     home(money < 100 ? 'Не хватает денег' : 'Выбери материал нового этажа');
     $('start').hidden = true;
     $('back').hidden = false;
@@ -164,12 +161,10 @@ $('reset').onclick = $('again').onclick = restart;
 $('back').onclick = $('cancel').onclick = $('close').onclick = () => home();
 for (const type of ['wood', 'brick']) {
   $(type).onclick = () => {
-    preview = floor(type, 0);
+    preview = floor(type);
     refresh();
   };
 }
-$('left').onclick = () => { preview.offset -= 30; refresh(); };
-$('right').onclick = () => { preview.offset += 30; refresh(); };
 $('place').onclick = () => {
   money -= preview.mat.price;
   floors.push(preview);
@@ -177,7 +172,7 @@ $('place').onclick = () => {
 };
 function replaceFloor(type, cost) {
   const old = floors[selected];
-  const next = floor(type, old.offset);
+  const next = floor(type);
   next.people = old.people;
   floors[selected] = next;
   money -= cost;
@@ -210,14 +205,14 @@ function release(f, i, p) {
   hazard.broken++;
   const direction = gust ? Math.sign(gust) : Math.sign(p.x);
   debris.push({
-    ...p, x: f.offset + f.x + p.x + p.dx, y: -i * H + p.y,
+    ...p, x: f.x + p.x + p.dx, y: -i * H + p.y,
     vx: f.v + p.v + direction * random(65, 165) / p.mass, vy: -random(40, 145),
     angle: 0, spin: random(-6, 6), life: 4
   });
 }
 
 function chip(f, i, x, y, size) {
-  debris.push({ kind: 'chip', color: f.mat.color, x: f.offset + f.x + x, y: -i * H + y,
+  debris.push({ kind: 'chip', color: f.mat.color, x: f.x + x, y: -i * H + y,
     w: size, h: size * .56, mass: .55, vx: f.v + random(-165, 165), vy: random(-180, 0),
     angle: 0, spin: random(-9, 9), life: 3 });
 }
@@ -249,10 +244,10 @@ function updateDebris() {
       const rail = f.parts[3];
       const edge = -i * H + rail.y - rail.h / 2;
       if (!rail.loose && bottom >= edge && bottom - d.vy * step < edge &&
-          Math.abs(d.x - f.offset - f.x - rail.x) < (rail.w + d.w) / 2) {
+          Math.abs(d.x - f.x - rail.x) < (rail.w + d.w) / 2) {
         rail.strength -= d.mass * d.vy * .05;
         d.vy *= -.32;
-        d.vx += Math.sign(d.x - f.offset - f.x - rail.x) * 90;
+        d.vx += Math.sign(d.x - f.x - rail.x) * 90;
       }
     }
     const radius = (Math.abs(Math.cos(d.angle)) * d.h + Math.abs(Math.sin(d.angle)) * d.w) / 2;
@@ -279,11 +274,9 @@ function simulate() {
 
   // Межэтажные пружины передают нагрузку в обе стороны.
   let belowX = base, belowV = baseV;
-  for (const [i, f] of floors.entries()) {
-    const support = floors[i - 1]?.offset || 0;
-    f.overlap = 1 - Math.abs(f.offset - support) / W;
+  for (const f of floors) {
     f.strain = f.x - belowX;
-    f.force = (195 * f.strain + 11 * (f.v - belowV)) * f.overlap * f.mat.mass;
+    f.force = (195 * f.strain + 11 * (f.v - belowV)) * f.mat.mass;
     belowX = f.x;
     belowV = f.v;
   }
@@ -297,7 +290,7 @@ function simulate() {
     const shake = Math.abs(accel) / 1700;
     const load = wind ? Math.abs(pressure) * (f.type === 'wood' ? 1 : .85)
       : power * (f.type === 'wood' ? .9 : .95) / (1 + i * .38);
-    const damage = (load * (wind ? 3.8 : 4.7) + Math.abs(f.strain) * .13 + shake * .75) / f.overlap;
+    const damage = load * (wind ? 3.8 : 4.7) + Math.abs(f.strain) * .13 + shake * .75;
     const hp = f.hp;
     f.hp -= damage * step;
     if (Math.floor(hp / 9) !== Math.floor(f.hp / 9)) {
@@ -445,7 +438,7 @@ function drawPart(p) {
 
 function drawFloor(f, i) {
   ctx.save();
-  ctx.translate(f.offset + f.x, -i * H);
+  ctx.translate(f.x, -i * H);
   ctx.transform(1, 0, -(f.strain || 0) / H * .65, 1, 0, 0);
   ctx.translate(-(f.strain || 0) * .65, 0);
   box(-130, -124, W, H, f.mat.color, 3);
@@ -482,7 +475,7 @@ function drawFloor(f, i) {
   if (health < .4) line(ink, 3, -82, -8, -71, -27, -77, -34, -58, -57, -61, -70);
   ctx.restore();
   if (H * scale < 25) return;
-  const x = f.offset + f.x - W / 2 - 26 / scale;
+  const x = f.x - W / 2 - 26 / scale;
   ctx.save();
   ctx.translate(x, -(i + .5) * H);
   ctx.scale(1 / scale, 1 / scale);
