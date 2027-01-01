@@ -58,6 +58,12 @@
     dialog form button { width: 100%; background: var(--orange) }
     .item { display: flex; justify-content: space-between; gap: 8px; padding: 4px 0; font-weight: normal }
     .item b { white-space: nowrap }
+    #projection, #repairs { background: #eef6fd; padding: 10px 12px; border-radius: 10px }
+    #projection h3 { margin-top: 0 }
+    #projection .item:last-of-type { font-weight: bold; color: #17613e }
+    #projection p, #remainder { margin-top: 5px }
+    #repairs { margin-top: 10px; text-align: center }
+    #repairAll { width: 100%; padding: 4px; background: #9ee7b2 }
     #ledger, #outcome { padding: 8px 0; border-bottom: 1px solid #c9d9e7 }
     #total { background: #eef6fd; padding: 10px 12px; align-items: center; border-radius: 10px }
     #balance { font-size: 21px; color: #17613e }
@@ -88,6 +94,7 @@
     }
     #residents div { display: flex; justify-content: space-between; gap: 4px }
     #chance { color: #295f91 }
+    #earnings { color: #295f91; margin-top: 6px; font-variant-numeric: tabular-nums }
     #effects:not(:empty) { color: #963c13; margin-top: 7px }
     #equipment { width: 100%; margin-top: 8px; background: #eef6fd }
     #outfit h2 { margin: 0; font-size: 18px }
@@ -247,6 +254,7 @@
   </header>
   <aside id="residents" hidden>
     <div><span id="occupancy"></span><span id="comfort"></span><span id="chance"></span></div>
+    <div id="earnings"></div>
     <button id="equipment"></button>
     <div id="effects"></div>
     <table>
@@ -291,6 +299,7 @@
 <dialog id="calendarDialog" aria-labelledby="seasonTitle">
   <section>
     <h2 id="seasonTitle"></h2>
+    <div id="projection"></div>
     <div id="seasonInfo"></div>
   </section>
   <form method="dialog"><button autofocus>Закрыть</button></form>
@@ -300,7 +309,7 @@
     <h2 id="catalogTitle">Новый этаж</h2>
     <p id="progress"></p>
     <div id="materials"></div>
-    <p>Указаны прочность, вместимость и комфорт. Новые материалы открываются до конца забега.</p>
+    <p>Сразу въедет половина жильцов. Со второго этажа лифт стоит 2 $ за этаж и событие. С третьего этажа дорожает подъём материалов.</p>
     <p id="risk"></p>
   </section>
   <form method="dialog"><button>Назад</button></form>
@@ -336,6 +345,10 @@
     <div id="newSeason" class="notice" hidden></div>
     <div id="total" class="item"><b id="balance"></b><span id="budget"></span></div>
     <div id="ledger"></div>
+    <div id="repairs" hidden>
+      <button id="repairAll"></button>
+      <p id="remainder"></p>
+    </div>
     <div id="outcome"></div>
     <details id="audit">
       <summary>Платежи, бонусы и расходы</summary>

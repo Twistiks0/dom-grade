@@ -6,29 +6,29 @@ const ctx = canvas.getContext('2d');
 const W = 260, H = 124, step = 1 / 120;
 const ink = '#20354a';
 const materials = {
-  wood: { name: 'Дерево', hp: 100, price: 100, mass: 1, rent: 5, capacity: 4, comfort: 20, color: '#edb777',
+  wood: { name: 'Дерево', hp: 100, price: 100, mass: 1, rent: 8, upkeep: 1, capacity: 4, comfort: 20, color: '#edb777',
     unlock: 0, need: [10, 25], wind: 0, quake: 10, impact: 0, rain: 0, fire: 0, flood: 0, frost: 5 },
-  brick: { name: 'Кирпич', hp: 220, price: 300, mass: 1.55, rent: 8, capacity: 6, comfort: 40, color: '#de7655',
+  brick: { name: 'Кирпич', hp: 220, price: 280, mass: 1.55, rent: 11, upkeep: 3, capacity: 6, comfort: 40, color: '#de7655',
     unlock: 2, need: [25, 45], wind: 15, quake: 5, impact: 15, rain: 20, fire: 45, flood: 15, frost: 25 },
-  panel: { name: 'Панелька', hp: 400, price: 750, mass: 1.85, rent: 12, capacity: 8, comfort: 60, color: '#b8c8d3',
+  panel: { name: 'Панелька', hp: 400, price: 680, mass: 1.85, rent: 15, upkeep: 5, capacity: 8, comfort: 60, color: '#b8c8d3',
     unlock: 6, need: [40, 60], wind: 30, quake: 25, impact: 35, rain: 40, fire: 60, flood: 30, frost: 45 },
-  monolith: { name: 'Монолит', hp: 700, price: 1800, mass: 2.1, rent: 18, capacity: 10, comfort: 80, color: '#fff0d4',
+  monolith: { name: 'Монолит', hp: 700, price: 1600, mass: 2.1, rent: 20, upkeep: 8, capacity: 10, comfort: 80, color: '#fff0d4',
     unlock: 12, need: [55, 80], wind: 50, quake: 50, impact: 55, rain: 65, fire: 70, flood: 60, frost: 70 },
-  smart: { name: 'Умный дом', hp: 1200, price: 4000, mass: 2.25, rent: 25, capacity: 12, comfort: 100, color: '#34546a',
+  smart: { name: 'Умный дом', hp: 1200, price: 3600, mass: 2.25, rent: 27, upkeep: 12, capacity: 12, comfort: 100, color: '#34546a',
     unlock: 20, need: [70, 95], wind: 70, quake: 75, impact: 75, rain: 90, fire: 85, flood: 80, frost: 90 }
 };
 const levels = Object.keys(materials);
 const equipment = {
-  shutters: ['Защитные ставни', 40, 'При граде, ветре и торнадо принимают 80% урона окнам до поломки.'],
-  heating: ['Отопление', 60, 'Зимой +15% комфорта и нет штрафа за холод. Защищает жильцов и трубы от мороза.'],
-  ac: ['Кондиционер', 50, 'Летом +15% комфорта вместо −15%. Спасает от жары, но может сорваться.'],
+  shutters: ['Защитные ставни', 30, 'При граде, ветре и торнадо принимают 80% урона окнам до поломки.'],
+  heating: ['Отопление', 40, 'Зимой +15% комфорта и нет штрафа за холод. Защищает жильцов и трубы от мороза.'],
+  ac: ['Кондиционер', 35, 'Летом +15% комфорта вместо −15%. Спасает от жары, но может сорваться.'],
   sprinklers: ['Пожаротушение', 0, 'Автоматически тушит огонь на 70% быстрее. Шанс распространения вдвое ниже.'],
-  pumps: ['Водооткачивающие насосы', 90, 'Вода поднимается вдвое медленнее. Этажи сохнут вдвое быстрее.'],
+  pumps: ['Водооткачивающие насосы', 65, 'Вода поднимается вдвое медленнее. Этажи сохнут вдвое быстрее.'],
   foundation: ['Укрепление фундамента', 150, 'Прочность +50%, допустимая нагрузка +30%. Вдвое меньше риск просадки.'],
   dampers: ['Сейсмические амортизаторы', 120, 'Раскачивание при землетрясении −50%, при ветре −25%. Меньше трещин.'],
   reinforced: ['Усиленная крыша', 100, 'Вдвое прочнее. Выдерживает на 75% больше снега. Риск протечки −80%.'],
-  rod: ['Громоотвод', 50, 'Отводит 95% ударов молнии в землю.'],
-  solar: ['Солнечные панели', 80, 'Снижают счёт за электричество на 40%, летом на 60%.']
+  rod: ['Громоотвод', 40, 'Отводит 95% ударов молнии в землю.'],
+  solar: ['Солнечные панели', 125, 'Снижают счёт за электричество на 40%, летом на 60%.']
 };
 const shutterStrength = 36;
 const events = {
@@ -337,6 +337,12 @@ function seasonTitle() {
 
 $('calendar').onclick = () => {
   const { summer, winter, cold, electricity, spread } = climate;
+  const budget = houseBudget();
+  $('projection').innerHTML = '<h3>Прогноз на событие</h3>' +
+    lineItem('Аренда с учётом сезона', signed(budget.income)) +
+    lineItem('Содержание и услуги', signed(-budget.expenses)) +
+    lineItem('Итого без бонусов', signed(budget.net)) +
+    '<p>При нынешнем составе и здоровье жильцов. Урон и штрафы заранее неизвестны.</p>';
   const benefits = [], penalties = [];
   if (season === 0) {
     benefits.push(['Ремонт', '−15%'], ['Шанс заселения', '+20%'], ['Тушение огня дождём', 'быстрее']);
@@ -418,10 +424,34 @@ function healthState(r) {
   return healthStates.find(state => r.hp >= state.min);
 }
 
+function solarDiscount() {
+  return house.solar ? (climate.summer ? 60 : 40) : 0;
+}
+
+// Прогноз и расчёт после события используют одни тарифы. Улучшение чинит проводку.
+function floorBudget(f, i, mat = f.mat) {
+  const people = f.residents.length;
+  const blackout = mat === f.mat && f.blackout;
+  const rent = round(f.residents.reduce((sum, r) => sum + mat.rent * healthState(r).rate, 0) * (blackout ? .5 : 1));
+  const income = round(rent * (climate.summer ? 1.2 : 1));
+  const electricity = blackout ? 0 : round(people * (1 + climate.electricity / 100) * (1 - solarDiscount() / 100));
+  const heating = f.gear.heating || mat === materials.smart ? climate.cold * people : 0;
+  const lift = i ? 2 : 0;
+  const expenses = round(mat.upkeep + electricity + heating + lift);
+  return { people, rent, income, upkeep: mat.upkeep, electricity, heating, lift, expenses, net: round(income - expenses) };
+}
+
+function houseBudget(payments = floors.map((f, i) => floorBudget(f, i))) {
+  const sum = key => round(payments.reduce((total, p) => total + p[key], 0));
+  const income = sum('income'), expenses = sum('expenses');
+  return { rent: sum('rent'), income, upkeep: sum('upkeep'), electricity: sum('electricity'),
+    heating: sum('heating'), lift: sum('lift'), expenses, net: round(income - expenses) };
+}
+
 function showResidents(f) {
   const top = f === floors.at(-1);
   const states = [f.flooded ? 'Затопление' : f.wet && 'Сырость', f.scorched && 'Следы пожара',
-    f.blackout && 'Нет электричества и дохода', f.clogged && 'Забита вентиляция', top && f.roof && 'Течёт крыша',
+    f.blackout && 'Нет света · аренда −50%', f.clogged && 'Забита вентиляция', top && f.roof && 'Течёт крыша',
     top && snow > 0 && 'Снег на крыше', f === floors[0] && tilt && 'Просадка фундамента',
     f.frozen && 'Лопнули трубы', f.gear.ac && !cooling(f) && 'Не работает кондиционер',
     f.parts.some(p => p.shutter === 0) && 'Сломаны ставни'];
@@ -440,8 +470,12 @@ function showResidents(f) {
   }).join('');
 }
 
+function deliveryCost() {
+  return round(15 * floors.length * (floors.length - 1) * (1 + climate.build / 100));
+}
+
 function buildCost(mat) {
-  return round(mat.price * (1 + climate.build / 100));
+  return round(mat.price * (1 + climate.build / 100) + deliveryCost());
 }
 
 function upgrade(f) {
@@ -459,23 +493,26 @@ function assessDamage(f, top) {
       f.repairs.push({ name, rate, part, effect });
     }
   }
+  // Базовый ремонт оборудования не дороже замены сломанной детали.
+  const shutterRate = Math.min(2, equipment.shutters[1] / 3 * 100 / f.mat.price);
+  const acRate = Math.min(5, equipment.ac[1] * 100 / f.mat.price);
   for (const p of f.parts) {
-    if (p.shutter === 0) add('Защитные ставни', 2, p, 'shutter');
+    if (p.shutter === 0) add('Защитные ставни', shutterRate, p, 'shutter');
     if (!p.loose) continue;
     if (p.kind === 'window') add('Окно', 1, p);
     if (p.kind === 'balcony') add('Балкон', 3, p);
-    if (p.kind === 'ac') add('Проводка кондиционера', 5, p);
+    if (p.kind === 'ac') add('Проводка кондиционера', acRate, p);
     if (p.kind === 'dish') add('Спутниковая тарелка', 3, p);
   }
   if (f.hp < f.startHp) {
     const health = f.hp / f.mat.hp;
-    add('Покраска', 2);
-    if (health < .9) add('Трещина у окна', 3);
-    if (health < .7) add('Трещина на фасаде', 3);
-    if (health < .4) add('Трещина у основания', 3);
-    if (health < .4) add('Часть стены', 10);
+    const rate = 30 * (f.startHp - f.hp) / f.mat.hp;
+    const structure = f.repairs.find(job => job.name === 'Восстановление прочности');
+    if (structure) structure.rate += rate;
+    else add('Восстановление прочности', rate);
+    if (health < .4) add('Часть стены', 8);
     if (top && health < (house.reinforced ? .4 : .7)) f.roof = true;
-    if (health < .5) add('Несущая конструкция', 25);
+    if (health < .5) add('Несущая конструкция', 12);
   }
   if (f.roof) add('Крыша', 15, null, 'roof');
   if (f.frozen) add('Замена труб', 5, null, 'frozen');
@@ -495,7 +532,8 @@ function repairUnit(f) {
 }
 
 function repairCost(f) {
-  return round(Math.min(f.mat.price * .7, repairRate(f) * repairUnit(f)));
+  if (!f.repairs.length) return 0;
+  return Math.max(.01, round(Math.min(f.mat.price * .7, repairRate(f) * repairUnit(f))));
 }
 
 function lineItem(label, value) {
@@ -526,7 +564,7 @@ function repair(f, divisor) {
   const cost = repairCost(f);
   const price = round(cost / divisor);
   if (!price || price > money) return;
-  if (divisor === 1) return replaceFloor(f.type, cost);
+  if (price === cost) return replaceFloor(f.type, cost);
   const fraction = price / cost;
   f.hp += (f.mat.hp - f.hp) * fraction;
   // Сначала возвращаем дешёвые детали. Оплаченная часть следующей работы не пропадает.
@@ -578,7 +616,8 @@ function refresh() {
     $('hint').textContent = (floors.length ? 'В доме не осталось жителей' : 'Дом обрушился') + '\n' + message;
   } else if (preview) {
     $('place').textContent = 'Поставить · ' + cash(buildCost(preview.mat));
-    $('hint').textContent = 'Этаж ' + (floors.length + 1) + ' · ' + preview.mat.name + ' · Жители ' + preview.residents.length + '/' + preview.mat.capacity;
+    $('hint').textContent = 'Этаж ' + (floors.length + 1) + ' · ' + preview.mat.name + ' · Жители ' + preview.residents.length + '/' + preview.mat.capacity +
+      '\nЗа событие без бонусов ' + signed(floorBudget(preview, floors.length).net);
   } else if (f) {
     showResidents(f);
     const cost = repairCost(f);
@@ -586,6 +625,8 @@ function refresh() {
     $('repair').textContent = cost ? 'Ремонт · ' + cash(cost) : 'Целый этаж';
     $('repair').disabled = !cost;
     const next = upgrade(f);
+    $('earnings').textContent = 'Без бонусов ' + signed(floorBudget(f, selected).net) +
+      (next ? ' · После улучшения ' + signed(floorBudget(f, selected, next.mat).net) : '');
     $('upgrade').hidden = !next;
     if (next) {
       const locked = eventCount < next.mat.unlock;
@@ -594,8 +635,8 @@ function refresh() {
       $('upgrade').disabled = locked || money < next.cost;
     }
   } else {
-    $('hint').textContent = anomaly ? anomalies[anomaly][0] + ' · Нажми на сезон' :
-      message || 'Нажми на этаж для ремонта и установки оборудования';
+    const hint = anomaly ? anomalies[anomaly][0] : message || 'Нажми на этаж';
+    $('hint').textContent = hint + ' · Прогноз без бонусов ' + signed(houseBudget().net);
     $('risk').textContent = 'Две катастрофы одновременно · ' + combined + '%';
   }
   layout();
@@ -732,7 +773,8 @@ $('equipment').onclick = () => {
 $('reset').onclick = $('again').onclick = restart;
 function openCatalog() {
   home();
-  $('progress').textContent = 'Пережито событий · ' + eventCount + '  /  Бюджет ' + cash(money);
+  $('progress').textContent = 'Этаж ' + (floors.length + 1) + ' · Бюджет ' + cash(money) +
+    (deliveryCost() ? ' · В цене подъём материалов ' + cash(deliveryCost()) : ' · Подъём материалов бесплатно');
   $('materials').replaceChildren();
   for (const [i, type] of levels.entries()) {
     const mat = materials[type];
@@ -744,7 +786,8 @@ function openCatalog() {
     button.disabled = locked || money < price;
     button.innerHTML = `<i class="sample ${type}"></i>
       <span>Ур. ${i + 1} · ${mat.name}<small>${mat.hp} HP · ${mat.capacity} мест · ${mat.comfort}%</small>
-      <small>Доход ${cash(mat.rent)} за жильца</small></span>
+      <small>Аренда ${cash(mat.rent)} с человека</small>
+      <small>Содержание ${cash(mat.upkeep)} за этаж</small></span>
       <span>${cash(price)}<small>${locked ? 'События ' + eventCount + '/' + mat.unlock : money < price ? 'Не хватает' : 'Выбрать'}</small></span>`;
     button.onclick = () => {
       $('catalog').close();
@@ -765,17 +808,33 @@ $('place').onclick = () => {
   construction(preview);
   home();
 };
-function replaceFloor(type, cost) {
-  const old = floors[selected];
-  if (!selected) tilt = 0;
-  if (selected === floors.length - 1) snow = 0;
+function restoreFloor(i, type) {
+  const old = floors[i];
+  if (!i) tilt = 0;
+  if (i === floors.length - 1) snow = 0;
   const bonus = type === old.type ? 20 : 30;
   for (const r of old.residents) r.patience = Math.min(100, r.patience + bonus);
-  floors[selected] = floor(type, old.residents, old.gear);
+  floors[i] = floor(type, old.residents, old.gear);
+  return bonus;
+}
+function replaceFloor(type, cost) {
+  const bonus = restoreFloor(selected, type);
   construction(floors[selected]);
   money = round(money - cost);
-  home(old.residents.length ? 'Терпение жильцов этажа +' + bonus : 'Этаж восстановлен');
+  home(floors[selected].residents.length ? 'Терпение жильцов этажа +' + bonus : 'Этаж восстановлен');
 }
+function totalRepairs() {
+  return round(floors.reduce((sum, f) => sum + repairCost(f), 0));
+}
+$('repairAll').onclick = () => {
+  const cost = totalRepairs();
+  if (!cost || cost > money || !population()) return;
+  for (const [i, f] of floors.entries()) if (repairCost(f)) restoreFloor(i, f.type);
+  money = round(money - cost);
+  construction(floors.at(-1));
+  $('report').close();
+  home('Ремонт · ' + signed(-cost));
+};
 $('upgrade').onclick = () => {
   const next = upgrade(floors[selected]);
   if (next && eventCount >= next.mat.unlock && money >= next.cost) replaceFloor(next.type, next.cost);
@@ -849,7 +908,7 @@ function injure(f, min, max, victim = pick(f.residents), penalty = 15) {
   }
   hazard.injured.delete(victim);
   hazard.deaths++;
-  hazard.fine += f.mat.rent * 5;
+  hazard.fine += f.mat.rent * 2;
   f.residents.splice(f.residents.indexOf(victim), 1);
   upset(f, 20);
   stats();
@@ -894,16 +953,10 @@ function settleResidents() {
   }
   const payers = population();
   const payments = [];
-  let upkeep = 0;
   for (const [i, f] of floors.entries()) {
     assessDamage(f, i === floors.length - 1);
-    upkeep += f.mat.price / 100;
-    let rent = 0;
-    for (const r of f.residents) {
-      if (!f.blackout) rent += f.mat.rent * healthState(r).rate;
-      r.hp = Math.min(100, r.hp + 15);
-    }
-    payments.push({ people: f.residents.length, rent: round(rent) });
+    payments.push(floorBudget(f, i));
+    for (const r of f.residents) r.hp = Math.min(100, r.hp + 15);
     if (!payers) continue;
     const chance = moveInChance(f);
     for (let slot = f.residents.length; slot < f.mat.capacity; slot++) {
@@ -913,31 +966,26 @@ function settleResidents() {
     }
   }
   recentDeaths = [recentDeaths[1], hazard.deaths];
-  return { payments, payers, upkeep };
+  return { payments, payers };
 }
 
 function finish() {
-  const { payments, payers, upkeep } = settleResidents();
+  const { payments, payers } = settleResidents();
   const fallen = hazard.floorCount - floors.length;
   const damagedCount = floors.filter(damaged).length;
+  const intact = floors.length - damagedCount;
   streak = fallen || damagedCount ? 0 : streak + 1;
   const bonuses = [
     ['Без погибших', hazard.deaths ? 0 : 10],
     ['Без выселений', hazard.left ? 0 : 5],
-    ['Без новых повреждений', streak ? 25 : 0],
-    ['Серия без повреждений · ' + streak, clamp((streak - 1) * 5, 0, 25)],
+    ['Без урона · ' + intact + ' из ' + hazard.floorCount, Math.round(15 * intact / hazard.floorCount)],
+    ['Серия без повреждений · ' + streak, clamp((streak - 1) * 5, 0, 15)],
     ['Комбинированная катастрофа', hazard.kinds.length > 1 && payers ? 20 : 0]
   ];
-  const rent = round(payments.reduce((sum, p) => sum + p.rent, 0));
-  const { summer, cold } = climate;
-  const income = round(rent * (summer ? 1.2 : 1));
+  const { rent, income, upkeep, electricity, heating, lift, expenses } = houseBudget(payments);
   const percent = bonuses.reduce((sum, [, rate]) => sum + rate, 0);
   const bonus = round(income * percent / 100);
-  const solar = house.solar ? (summer ? 60 : 40) : 0;
-  const electricity = round(payers * (1 + climate.electricity / 100) * (1 - solar / 100));
-  const heating = cold * payments.reduce((sum, p, i) => sum + (floors[i].gear.heating ? p.people : 0), 0);
-  const lift = floors.length > 1 ? floors.length * 2 : 0;
-  const expenses = round(upkeep + electricity + heating + lift);
+  const solar = solarDiscount();
   const net = round(income + bonus - expenses - hazard.fine);
   const before = money;
   money = Math.max(0, round(before + net));
@@ -970,10 +1018,10 @@ function finish() {
     (vacancyPenalty() ? lineItem('Заселение в следующем событии', '−' + vacancyPenalty() + ' п. п.') : '');
   $('ledger').innerHTML =
     lineItem('Платежи жильцов', signed(rent)) +
-    (summer ? lineItem('Летняя надбавка · 20%', signed(round(income - rent))) : '') +
+    (climate.summer ? lineItem('Летняя надбавка · 20%', signed(round(income - rent))) : '') +
     lineItem('Бонусы · ' + percent + '%', signed(bonus)) +
     lineItem('Содержание дома', signed(-expenses)) +
-    lineItem('Штраф за гибель', signed(-hazard.fine)) +
+    (hazard.fine ? lineItem('Штраф за гибель · 2 платежа за человека', signed(-hazard.fine)) : '') +
     (net < -before ? lineItem('Сверх бюджета не списано', cash(-before - net)) : '');
   $('breakdown').innerHTML =
     '<h3>Платежи до лечения</h3>' +
@@ -981,16 +1029,23 @@ function finish() {
     '<h3>Бонусы от ' + cash(income) + '</h3>' +
     bonuses.map(([name, rate]) => lineItem(name, rate ? '+' + rate + '%' : '—')).join('') +
     '<h3>Расходы</h3>' +
-    lineItem('Этажи · 1% стоимости', cash(upkeep)) +
+    lineItem('Обслуживание этажей', cash(upkeep)) +
     lineItem('Электричество' + (climate.electricity ? ' +' + climate.electricity + '%' : '') +
       (solar ? ' · Панели −' + solar + '%' : ''), cash(electricity)) +
     lineItem('Отопление', cash(heating)) +
-    lineItem('Лифт', cash(lift));
+    lineItem('Лифт · со второго этажа', cash(lift));
   $('newSeason').hidden = !payers || eventCount % 2 !== 0;
   if (!$('newSeason').hidden) {
     nextSeason();
     $('newSeason').textContent = 'Новый сезон · ' + seasonTitle() + (anomaly ? ' — ' + anomalies[anomaly][1] : '');
   }
+  // Ремонт оплачивается уже по тарифу наступившего сезона.
+  const cost = totalRepairs();
+  $('repairs').hidden = !payers || !cost;
+  $('repairAll').disabled = money < cost;
+  $('repairAll').textContent = 'Починить весь дом · ' + cash(cost);
+  $('remainder').textContent = money >= cost ? 'После ремонта останется ' + cash(money - cost) :
+    'Не хватает ' + cash(cost - money) + ' · Можно чинить этажи по частям';
   stopWeather();
   hazard = null;
   sound(payers ? 740 : 200, payers ? 1280 : 55, .28, .12);
