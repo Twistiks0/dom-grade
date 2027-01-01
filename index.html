@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#c5e7ff">
+  <title>Домград</title>
+  <style>
+    * { box-sizing: border-box }
+    :root { --ink: #20354a; --orange: #ff923e; --edge: clamp(12px, 3vw, 36px) }
+    body { margin: 0; color: var(--ink); font: bold 16px Arial, sans-serif; background: #c5e7ff; user-select: none }
+    main { position: fixed; inset: 0; overflow: hidden }
+    canvas, #targets { position: absolute; inset: 0 }
+    button, select {
+      font: inherit; color: inherit; cursor: pointer; touch-action: manipulation;
+      border: 2px solid var(--ink); border-radius: 12px; background: white;
+      padding: 0 15px; min-height: 44px; box-shadow: 0 3px var(--ink)
+    }
+    button:enabled:hover { filter: brightness(.96) }
+    button:enabled:active { transform: translateY(2px); box-shadow: none }
+    button:disabled { opacity: .58; cursor: default }
+    [hidden] { display: none !important }
+    svg { width: 23px; height: 23px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round }
+    header, .logo, .stats, .stats span, button, .row, #status {
+      display: flex; align-items: center; justify-content: center; gap: 9px
+    }
+    header { position: absolute; top: max(18px, env(safe-area-inset-top)); left: var(--edge); right: var(--edge); gap: 16px }
+    .logo { margin-right: auto; font-size: 26px; font-weight: 1000; text-transform: uppercase; letter-spacing: -1px }
+    .logo svg { width: 40px; height: 44px }
+    .stats { border: 2px solid; background: white; border-radius: 12px; height: 46px; gap: 0; box-shadow: 0 3px var(--ink) }
+    .stats span { padding: 0 17px; font-size: 18px; white-space: nowrap; gap: 7px }
+    .stats span + span { border-left: 2px solid #dfe8ee }
+    #debug { background: #f9fcff; min-height: 46px }
+    #panel {
+      position: absolute; top: calc(max(18px, env(safe-area-inset-top)) + 60px); right: var(--edge);
+      width: min(292px, 92%); padding: 18px; background: white; border: 2px solid;
+      border-radius: 16px; box-shadow: 0 5px var(--ink); display: grid; gap: 14px;
+      max-height: calc(100% - 92px); overflow: auto
+    }
+    select { width: 100%; margin-top: 8px; background: #eef6fd; box-shadow: none }
+    #cash { background: #9ee7b2 }
+    #targets button { position: absolute; min-height: 0; padding: 0; background: transparent; border: 0; box-shadow: none; border-radius: 3px }
+    #targets .selected, #targets button:hover { outline: 3px solid #2478cf; outline-offset: 2px }
+    #targets #add {
+      background: #f3fbff66; color: #295f91; border: 2px dashed #4885b8;
+      font-size: clamp(14px, 2.2vw, 19px); border-radius: 8px; outline: none
+    }
+    #add b { font-size: 26px; font-weight: 500 }
+    #targets #add:hover, #targets #add:focus-visible { background: #ffffffa6 }
+    #status {
+      position: absolute; left: 50%; transform: translateX(-50%); top: calc(max(18px, env(safe-area-inset-top)) + 62px);
+      background: white; border: 2px solid; border-radius: 12px; padding: 10px 15px;
+      white-space: nowrap; font-size: 17px; box-shadow: 0 3px var(--ink)
+    }
+    #timer { color: #b34614; font-variant-numeric: tabular-nums }
+    footer {
+      position: absolute; bottom: 0; width: 100%; text-align: center; display: grid;
+      padding: 0 12px max(25px, env(safe-area-inset-bottom))
+    }
+    #hint { color: white; font-size: 15px; line-height: 20px; padding: 14px 0; min-height: 48px }
+    .row { grid-area: 2 / 1; width: 100%; margin: auto; gap: 12px; max-width: 720px }
+    #shop.inactive { visibility: hidden }
+    #meter { width: min(80%, 440px); background: #1c344b; border-radius: 6px; overflow: hidden }
+    #bar { height: 10px; background: var(--orange) }
+    .row button { min-height: 68px; flex: 1; box-shadow: 0 4px #142739; font-size: 17px }
+    .row .primary { flex: 1.24; background: var(--orange); font-size: 19px }
+    .row .small { flex: 0 0 58px; font-size: 24px }
+    .material span { text-align: left }
+    .material small { display: block; font-size: 14px; color: #48607a; margin-top: 4px }
+    .sample { display: block; width: 44px; height: 40px; border: 2px solid var(--ink); border-radius: 5px }
+    .wood { background: repeating-linear-gradient(#edb472 0 7px, #995b33 7px 9px) }
+    .brick {
+      background: conic-gradient(at 2px 9px, transparent 75%, #883f32 0) 0 0/20px 18px,
+        conic-gradient(at 2px 9px, transparent 75%, #883f32 0) 10px 9px/20px 18px,
+        repeating-linear-gradient(#e77d5d 0 7px, #923e30 7px 9px);
+    }
+    @media (max-width: 690px) {
+      header { gap: 8px }
+      .logo { font-size: 0; gap: 0 }
+      .stats span { font-size: 15px; padding: 0 9px; gap: 4px }
+      .stats svg { width: 20px }
+      #debug { padding: 0 10px; font-size: 0; gap: 0 }
+      #shop { display: grid; grid-template-columns: 1fr 1fr }
+      #start, #back { grid-column: span 2 }
+      .row { gap: 9px }
+      .row button, .row .primary { min-height: 55px; padding: 0 6px; font-size: 16px; gap: 7px }
+      .row .small { flex-basis: 44px }
+      .material small { font-size: 13px; margin-top: 2px }
+      .sample { width: 35px; height: 32px }
+      #hint { font-size: 13px; padding: 10px 0; min-height: 40px }
+      footer { padding-bottom: max(16px, env(safe-area-inset-bottom)) }
+    }
+    @media (max-height: 510px) and (orientation: landscape) {
+      header { top: 8px; gap: 8px }
+      .logo { font-size: 18px }
+      .row, #shop { display: flex }
+      .row button, .row .primary { min-height: 46px; font-size: 15px }
+      .sample { width: 32px; height: 30px }
+      #hint { padding: 4px 0; min-height: 28px }
+      footer { padding-bottom: 10px }
+      #status { top: 61px; padding: 4px 9px; font-size: 14px }
+      #panel { top: 62px; max-height: calc(100% - 70px) }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <canvas></canvas>
+  <div id="targets"></div>
+  <header>
+    <div class="logo">
+      <svg viewBox="0 0 40 44" stroke-width="3">
+        <path d="M4 40V14h15v26" fill="#ff923e"/><path d="M17 40V4h18v36" fill="white"/>
+        <path d="M2 40h36M10 21h1m-1 6h1m-1 6h1M23 11h1m5 0h1m-7 7h1m5 0h1m-7 7h1m5 0h1m-7 7h1m5 0h1"/>
+      </svg>Домград
+    </div>
+    <div class="stats">
+      <span title="Бюджет"><svg viewBox="0 0 24 24"><rect x="1" y="5" width="22" height="14" rx="3" fill="#80df98"/><circle cx="12" cy="12" r="3"/><path d="M5 12h.2M19 12h.2"/></svg><b id="money"></b></span>
+      <span title="Этажи"><svg viewBox="0 0 24 24"><path d="M2 7l10-5 10 5-10 5z" fill="#95cdfb"/><path d="M2 12l10 5 10-5M2 17l10 5 10-5"/></svg><b id="count"></b></span>
+      <span title="Жители"><svg viewBox="0 0 24 24"><circle cx="9" cy="7" r="4" fill="#ffc888"/><path d="M2 21v-2a7 6 0 0 1 14 0v2z" fill="#ffc888"/><path d="M16 4a4 4 0 0 1 0 7m2 3q5 1 4 7"/></svg><b id="people"></b></span>
+    </div>
+    <button id="debug" aria-label="Дебаг" aria-expanded="false">
+      <svg viewBox="0 0 24 24"><path d="M2 7h4m6 0h10M2 17h10m6 0h4"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></svg>Дебаг
+    </button>
+  </header>
+  <div id="status" hidden><span id="event"></span><span id="timer"></span></div>
+  <footer>
+    <div id="hint" aria-live="polite"></div>
+    <div class="row" id="shop">
+      <button class="material" id="wood"><i class="sample wood"></i><span>Дерево<small>Ур. 1 · 100 $</small></span></button>
+      <button class="material" id="brick"><i class="sample brick"></i><span>Кирпич<small>Ур. 2 · 300 $</small></span></button>
+      <button class="primary" id="start"><svg viewBox="0 0 24 24"><path d="M6 3l14 9-14 9z" fill="currentColor"/></svg>Начать событие</button>
+      <button id="back" hidden>Отмена</button>
+    </div>
+    <div class="row" id="placing" hidden>
+      <button class="small" id="left" aria-label="Сдвинуть влево">←</button>
+      <button class="primary" id="place"></button>
+      <button class="small" id="right" aria-label="Сдвинуть вправо">→</button>
+      <button class="small" id="cancel" aria-label="Отменить">×</button>
+    </div>
+    <div class="row" id="details" hidden>
+      <button id="repair"></button>
+      <button class="primary" id="upgrade">Улучшить · 220 $</button>
+      <button class="small" id="close" aria-label="Закрыть">×</button>
+    </div>
+    <div class="row" id="lost" hidden><button class="primary" id="again">Начать заново</button></div>
+    <div class="row" id="meter" hidden><div id="bar"></div></div>
+  </footer>
+  <aside id="panel" hidden>
+    <label>Следующее событие
+      <select id="choice">
+        <option value="random">Случайное</option>
+        <option value="wind">Сильный ветер</option>
+        <option value="quake">Землетрясение</option>
+      </select>
+    </label>
+    <button id="cash">+ 1 000 $</button>
+    <button id="reset">Начать заново</button>
+  </aside>
+</main>
+<script src="game.js"></script>
+</body>
+</html>
