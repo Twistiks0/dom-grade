@@ -18,6 +18,18 @@ const materials = {
     unlock: 20, need: [70, 95], wind: 70, quake: 75, impact: 75, rain: 90, fire: 85, flood: 80, frost: 90 }
 };
 const levels = Object.keys(materials);
+const equipment = {
+  shutters: ['Защитные ставни', 40, 'При граде, ветре и торнадо принимают 80% урона окнам до поломки.'],
+  heating: ['Отопление', 60, 'Зимой +15% комфорта вместо −30%. Защищает жильцов и трубы от мороза.'],
+  ac: ['Кондиционер', 50, 'Летом +15% комфорта вместо −15%. Спасает от жары, но может сорваться.'],
+  sprinklers: ['Пожаротушение', 0, 'Автоматически тушит огонь на 70% быстрее. Шанс распространения вдвое ниже.'],
+  pumps: ['Водооткачивающие насосы', 90, 'Вода поднимается вдвое медленнее. Этажи сохнут вдвое быстрее.'],
+  foundation: ['Укрепление фундамента', 150, 'Прочность +50%, допустимая нагрузка +30%. Вдвое меньше риск просадки.'],
+  dampers: ['Сейсмические амортизаторы', 120, 'Раскачивание при землетрясении −50%, при ветре −25%. Меньше трещин.'],
+  reinforced: ['Усиленная крыша', 100, 'Вдвое прочнее. Выдерживает на 75% больше снега. Риск протечки −80%.'],
+  rod: ['Громоотвод', 50, 'Отводит 95% ударов молнии в землю.']
+};
+const shutterStrength = 36;
 const events = {
   wind: 'Сильный ветер', quake: 'Землетрясение', rain: 'Сильный дождь', hail: 'Град',
   flood: 'Наводнение', tornado: 'Торнадо', lightning: 'Молния', fire: 'Пожар', frost: 'Мороз',
@@ -43,7 +55,7 @@ let floors, debris, money, selected, preview, hazard, recentDeaths, base, baseV,
 let width, height, ground, scale, center, dirty;
 let message = '';
 let season, eventCount, streak;
-let snow, tilt, rod;
+let snow, tilt, house;
 
 const active = kind => hazard?.kinds.includes(kind);
 const pick = list => list[Math.floor(Math.random() * list.length)];
@@ -82,27 +94,42 @@ function resident(type) {
   return { hp: 100, patience: 100, need: Math.floor(need) };
 }
 
-function floor(type, residents) {
-  const mat = materials[type];
-  function part(kind, x, y, w, h, mass, strength) {
-    const initialStrength = strength * random(.7, 1.3) * mat.mass;
-    return { kind, type, x, y, w, h, mass, strength: initialStrength, initialStrength,
-      dx: 0, v: 0, loose: false };
+function part(type, kind, x, y, w, h, mass, strength) {
+  const initialStrength = strength * random(.7, 1.3) * materials[type].mass;
+  return { kind, type, x, y, w, h, mass, strength: initialStrength, initialStrength,
+    dx: 0, v: 0, loose: false };
+}
+
+function install(f, key) {
+  f.gear[key] = true;
+  if (key === 'ac') f.parts.push(part(f.type, 'ac', f.type === 'panel' ? -87 : 88, -27, 47, 26, 1.2, 33));
+  if (key === 'shutters') {
+    for (const p of f.parts) if (p.kind === 'window') p.shutter = shutterStrength;
   }
+}
+
+function floor(type, residents, gear = {}) {
+  const mat = materials[type];
   const modern = type === 'monolith' || type === 'smart';
-  return {
+  const f = {
     type, mat, x: 0, v: 0, hp: mat.hp, repairs: [], wet: 0, burning: 0,
+    gear: {}, frozen: false, roofHits: 0,
     flooded: false, scorched: false, blackout: false, clogged: false, roof: false,
     residents: residents ?? Array.from({ length: mat.capacity / 2 }, () => resident(type)),
     parts: [
-      part('window', -86, -67, modern ? 62 : 46, modern ? 76 : 54, .7, 19),
-      part('window', -12, modern ? -63 : -60, modern ? 74 : 54, modern ? 84 : 72, .8, 24),
-      part('window', modern ? 76 : 66, -73, modern ? 72 : 44, modern ? 64 : 46, .7, 16),
-      type === 'panel' ? part('balcony', -12, -53, 84, 72, 1.7, 43) :
-        part('balcony', -12, -34, modern ? 116 : 84, 34, 1.7, 43),
-      type === 'panel' ? part('dish', 90, -29, 38, 34, .9, 29) : part('ac', 88, -27, 47, 26, 1.2, 33)
+      part(type, 'window', -86, -67, modern ? 62 : 46, modern ? 76 : 54, .7, 19),
+      part(type, 'window', -12, modern ? -63 : -60, modern ? 74 : 54, modern ? 84 : 72, .8, 24),
+      part(type, 'window', modern ? 76 : 66, -73, modern ? 72 : 44, modern ? 64 : 46, .7, 16),
+      type === 'panel' ? part(type, 'balcony', -12, -53, 84, 72, 1.7, 43) :
+        part(type, 'balcony', -12, -34, modern ? 116 : 84, 34, 1.7, 43)
     ]
   };
+  if (type === 'panel') f.parts.push(part(type, 'dish', 90, -29, 38, 34, .9, 29));
+  if (gear.ac || modern) install(f, 'ac');
+  if (gear.shutters) install(f, 'shutters');
+  if (gear.heating || type === 'smart') install(f, 'heating');
+  if (type === 'smart') install(f, 'sprinklers');
+  return f;
 }
 
 function restart() {
@@ -113,7 +140,7 @@ function restart() {
   eventCount = streak = 0;
   base = baseV = gust = 0;
   snow = tilt = 0;
-  rod = false;
+  house = {};
   recentDeaths = [0, 0];
   hazard = null;
   toggleDebug(false);
@@ -154,10 +181,12 @@ function comfort(f) {
   if (f.blackout) value -= 10;
   if (f.clogged) value -= 15;
   if (f.roof && f === floors.at(-1)) value -= 15;
-  if (active('heat') && !cooling(f)) value -= 15;
+  if (season === 1) value += cooling(f) ? 15 : -15;
+  else if (active('heat') && !cooling(f)) value -= 15;
+  if (season === 3) value += f.gear.heating ? 15 : -30;
   if (f.hp < f.mat.hp * .9) value -= 10;
   for (const p of f.parts) if (p.loose && (p.kind === 'window' || p.kind === 'balcony')) value -= 5;
-  return Math.max(0, value);
+  return clamp(value, 0, 100);
 }
 
 function habitable(f) {
@@ -190,11 +219,12 @@ function showResidents(f) {
   const top = f === floors.at(-1);
   const states = [f.flooded ? 'Затопление' : f.wet && 'Сырость', f.scorched && 'Следы пожара',
     f.blackout && 'Нет электричества и дохода', f.clogged && 'Забита вентиляция', top && f.roof && 'Течёт крыша',
-    top && snow > 0 && 'Снег на крыше', f === floors[0] && tilt && 'Просадка фундамента'];
+    top && snow > 0 && 'Снег на крыше', f === floors[0] && tilt && 'Просадка фундамента',
+    f.frozen && 'Лопнули трубы', f.gear.ac && !cooling(f) && 'Не работает кондиционер',
+    f.parts.some(p => p.shutter === 0) && 'Сломаны ставни'];
   $('effects').textContent = states.filter(Boolean).join(' · ');
-  $('rod').hidden = !top;
-  $('rod').disabled = rod || money < 50;
-  $('rod').textContent = rod ? 'Громоотвод установлен' : 'Громоотвод · 95% защиты · 50 $';
+  const count = gearGroups(f).reduce((sum, [, items, installed]) => sum + items.filter(key => installed[key]).length, 0);
+  $('equipment').textContent = 'Оборудование · ' + count;
   const full = f.residents.length === f.mat.capacity;
   const chance = !habitable(f) ? 'Нужен ремонт' : full ? 'Мест нет' : 'Заселение ' + moveInChance(f) + '%';
   $('occupancy').textContent = 'Жители ' + f.residents.length + '/' + f.mat.capacity;
@@ -227,6 +257,7 @@ function assessDamage(f, top) {
     }
   }
   for (const p of f.parts) {
+    if (p.shutter === 0) add('Защитные ставни', 2, p, 'shutter');
     if (!p.loose) continue;
     if (p.kind === 'window') add('Окно', 1, p);
     if (p.kind === 'balcony') add('Балкон', 3, p);
@@ -240,10 +271,11 @@ function assessDamage(f, top) {
     if (health < .7) add('Трещина на фасаде', 3);
     if (health < .4) add('Трещина у основания', 3);
     if (health < .4) add('Часть стены', 10);
-    if (top && health < .7) f.roof = true;
+    if (top && health < (house.reinforced ? .4 : .7)) f.roof = true;
     if (health < .5) add('Несущая конструкция', 25);
   }
   if (f.roof) add('Крыша', 15, null, 'roof');
+  if (f.frozen) add('Замена труб', 5, null, 'frozen');
   if (f.scorched) add('Следы пожара', 2, null, 'scorched');
   if (f.blackout) add('Электропроводка', 5, null, 'blackout');
   if (f.clogged) add('Чистка вентиляции', 2, null, 'clogged');
@@ -299,6 +331,11 @@ function repair(f, divisor) {
   while (f.repairs.length && work >= f.repairs[0].rate - 1e-8) {
     const job = f.repairs.shift();
     work -= job.rate;
+    if (job.effect === 'shutter') {
+      job.part.shutter = shutterStrength;
+      continue;
+    }
+    if (job.effect === 'roof') f.roofHits = 0;
     if (job.effect === 'tilt') tilt = 0;
     else if (job.effect) f[job.effect] = false;
     if (job.part) {
@@ -352,7 +389,7 @@ function refresh() {
       $('upgrade').disabled = locked || money < next.cost;
     }
   } else {
-    $('hint').textContent = message || 'Нажми на этаж для ремонта или улучшения';
+    $('hint').textContent = message || 'Нажми на этаж для ремонта и установки оборудования';
     $('risk').textContent = 'Две катастрофы одновременно · ' + combined + '%';
   }
   layout();
@@ -414,11 +451,60 @@ document.addEventListener('pointerdown', e => {
   if (!e.target.closest('#debug, #panel')) toggleDebug(false);
 });
 $('cash').onclick = () => { money = round(money + 1000); refresh(); };
-$('rod').onclick = () => {
-  if (rod || money < 50 || selected !== floors.length - 1) return;
-  money = round(money - 50);
-  rod = true;
-  refresh();
+
+function gearGroups(f) {
+  const groups = [['На этаже', ['shutters', 'heating', 'ac', 'sprinklers'], f.gear]];
+  if (f === floors[0]) groups.push(['В основании · весь дом', ['pumps', 'foundation', 'dampers'], house]);
+  if (f === floors.at(-1)) groups.push(['На крыше · переносятся при достройке', ['reinforced', 'rod'], house]);
+  return groups;
+}
+
+function showEquipment(f) {
+  const list = $('gearList');
+  const scroll = list.scrollTop;
+  $('gearTitle').textContent = 'Оборудование · Этаж ' + (selected + 1);
+  $('gearBudget').textContent = 'Бюджет ' + cash(money) + (season === 2 ? ' · Осенняя скидка 20%' : '');
+  list.replaceChildren();
+  for (const [title, items, installed] of gearGroups(f)) {
+    const heading = document.createElement('h3');
+    heading.textContent = title;
+    list.append(heading);
+    for (const key of items) {
+      const [name, cost, info] = equipment[key];
+      const price = round(cost * (season === 2 ? .8 : 1));
+      const button = document.createElement('button');
+      button.className = 'material';
+      button.id = 'equip-' + key;
+      button.disabled = installed[key] || !price || money < price;
+      let label = price ? cash(price) + '<small>' + (money < price ? 'Не хватает' : 'Купить') + '</small>' : 'Ур. 5';
+      if (installed[key]) {
+        button.classList.add('installed');
+        label = 'Установлено';
+        if (key === 'ac' && !cooling(f)) label = 'Не работает';
+        if (key === 'shutters') {
+          const working = f.parts.filter(p => p.shutter > 0).length;
+          label = 'Целы ' + working + ' из 3';
+        }
+      }
+      button.innerHTML = '<span>' + name + '<small>' + info + '</small></span><span>' + label + '</span>';
+      button.onclick = () => {
+        if (installed[key] || !price || money < price) return;
+        money = round(money - price);
+        if (installed === house) house[key] = true;
+        else install(f, key);
+        refresh();
+        showEquipment(f);
+      };
+      list.append(button);
+    }
+  }
+  list.scrollTop = scroll;
+}
+
+$('equipment').onclick = () => {
+  showEquipment(floors[selected]);
+  $('outfit').showModal();
+  $('gearList').scrollTop = 0;
 };
 $('reset').onclick = $('again').onclick = restart;
 function openCatalog() {
@@ -461,7 +547,7 @@ function replaceFloor(type, cost) {
   if (selected === floors.length - 1) snow = 0;
   const bonus = type === old.type ? 20 : 30;
   for (const r of old.residents) r.patience = Math.min(100, r.patience + bonus);
-  floors[selected] = floor(type, old.residents);
+  floors[selected] = floor(type, old.residents, old.gear);
   money = round(money - cost);
   home(old.residents.length ? 'Терпение жильцов этажа +' + bonus : 'Этаж восстановлен');
 }
@@ -502,6 +588,10 @@ $('start').onclick = () => {
     f.burning = f.exposure = f.submerged = 0;
     f.ignited = f.soaked = f.exposed = f.newDamage = false;
   }
+  hazard.slide = active('slide') && (!house.foundation || Math.random() < .5);
+  hazard.sealed = house.reinforced && Math.random() < .8;
+  hazard.shutters = active('wind') || active('hail') || active('tornado');
+  hazard.blocked = 0;
   debris = [];
   if (active('fire')) ignite(pick(floors));
   toggleDebug(false);
@@ -538,10 +628,12 @@ function settleResidents() {
   for (const f of floors) {
     f.burning = 0;
     if (!f.soaked) {
-      f.wet = Math.max(0, f.wet - (season === 1 || active('heat') || active('drought') ? 1 : .5));
+      const drying = season === 1 || active('heat') || active('drought') ? 1 : .5;
+      f.wet = Math.max(0, f.wet - drying * (house.pumps ? 2 : 1));
       if (f.wet < .6) f.flooded = false;
     }
     if (active('heat') && !cooling(f)) upset(f, 25);
+    if (season === 3 && !f.gear.heating) upset(f, 20);
     const c = comfort(f);
     f.residents = f.residents.filter(r => {
       const gap = Math.trunc((c - r.need) / 10);
@@ -605,7 +697,7 @@ function finish() {
   const percent = bonuses.reduce((sum, [, rate]) => sum + rate, 0);
   const bonus = round(income * percent / 100);
   const electricity = round(payers * (summer ? 1.25 : winter ? 1.4 : 1));
-  const heating = winter ? payers : 0;
+  const heating = winter ? payments.reduce((sum, p, i) => sum + (floors[i].gear.heating ? p.people : 0), 0) : 0;
   const lift = floors.length > 1 ? floors.length * 2 : 0;
   const expenses = round(upkeep + electricity + heating + lift);
   const net = round(income + bonus - expenses - hazard.fine);
@@ -627,10 +719,12 @@ function finish() {
     lineItem('Съехали / переехали / въехали', hazard.left + ' / ' + hazard.moved + ' / ' + hazard.arrived) +
     lineItem('Этажи с новым уроном / рухнули', damagedCount + ' / ' + fallen) +
     lineItem('Сорвано деталей', hazard.broken) +
+    (hazard.blocked ? lineItem('Ставни поглотили урона', round(hazard.blocked)) : '') +
+    (active('slide') && !hazard.slide ? lineItem('Фундамент', 'Выдержал оползень') : '') +
     (hazard.fires ? lineItem('Горело этажей', hazard.fires) : '') +
     (hazard.diverted ? lineItem('Отведено молний', hazard.diverted) : '') +
     (tilt ? lineItem('Наклон дома', round(tilt * 180 / Math.PI) + '°') : '') +
-    (snow ? lineItem('Нагрузка снега на крышу', Math.round(snow * 100) + '%') : '') +
+    (snow ? lineItem('Нагрузка снега на крышу', Math.round(snowLoad() * 100) + '%') : '') +
     ['flooded', 'blackout', 'clogged', 'roof'].map((key, index) => {
       const count = floors.filter(f => f[key]).length;
       return count ? lineItem(['Затоплено этажей', 'Этажи без света', 'Забита вентиляция', 'Повреждена крыша'][index], count) : '';
@@ -687,7 +781,8 @@ function chip(f, i, x, y, size) {
 
 function collapse(i) {
   snow = 0;
-  rod = false;
+  house.rod = house.reinforced = false;
+  hazard.sealed = false;
   if (!i) tilt = 0;
   const fallen = floors.splice(i);
   fallen.forEach((f, j) => {
@@ -703,6 +798,18 @@ function collapse(i) {
     if (j === i - 1 && f.hp > 0) injure(f, 20, 50);
   });
   stats();
+}
+
+function damagePart(f, p, amount) {
+  if (p.loose) return;
+  if (p.shutter && hazard.shutters) {
+    const absorbed = Math.min(p.shutter, amount * .8);
+    p.shutter -= absorbed;
+    hazard.blocked += absorbed;
+    amount -= absorbed;
+    if (!p.shutter) f.newDamage = true;
+  }
+  p.strength -= amount;
 }
 
 function updateDebris() {
@@ -722,7 +829,8 @@ function updateDebris() {
       const impact = (1 - f.mat.impact / 100) * hazard.strength / 100;
       f.hp -= 7 * impact;
       const window = f.parts[d.vx > 0 ? 0 : 2];
-      window.strength -= 15 * impact;
+      damagePart(f, window, 15 * impact);
+      if (!window.loose && window.strength <= 0) release(f, i, window);
       d.vx *= -.4;
       d.vy = -90;
       for (let n = 0; n < 5; n++) chip(f, i, Math.sign(d.x) * 125, d.y + i * H, 11);
@@ -757,6 +865,10 @@ function ignite(f) {
   upset(f, 30);
 }
 
+function snowLoad() {
+  return snow / (house.reinforced ? 1.75 : 1);
+}
+
 function weather(intensity) {
   const h = hazard;
   const progress = h.t / h.duration;
@@ -765,21 +877,23 @@ function weather(intensity) {
   if (snow && (dry || (!active('snow') && !active('frost') && season !== 3))) {
     snow = Math.max(0, snow - step * (dry ? .45 : .12));
     const top = floors.at(-1);
-    top.wet = 1;
-    top.soaked = true;
+    if (!h.sealed) {
+      top.wet = 1;
+      top.soaked = true;
+    }
   }
   if (active('flood')) {
-    const rise = (season === 3 ? .7 : 1) * (active('rain') ? 1.35 : 1);
+    const rise = (season === 3 ? .7 : 1) * (active('rain') ? 1.35 : 1) * (house.pumps ? .5 : 1);
     h.water = Math.min(floors.length, (.6 + intensity * 1.8) * Math.min(1, progress * rise * 1.25));
   }
-  if (active('slide')) {
+  if (h.slide) {
     const soft = season === 0 || active('flood') || active('rain');
     tilt = clamp(tilt + h.direction * (.025 + .065 * intensity) * (soft ? 1.5 : 1) * step / h.duration, -.1, .1);
   }
   if (active('lightning') && h.t >= h.strike) {
     h.strike = h.t + random(3, 5);
     h.flash = h.t + .34;
-    const diverted = rod && Math.random() < .95;
+    const diverted = house.rod && Math.random() < .95;
     h.target = diverted ? floors.length - 1 : Math.floor(Math.random() * floors.length);
     h.boltX = diverted ? 94 : random(-105, 105);
     h.boltY = diverted ? -H - 34 : -70;
@@ -798,7 +912,7 @@ function weather(intensity) {
   if (dry && !h.heatCheck && progress > .25) {
     h.heatCheck = true;
     const f = pick(floors);
-    const chance = ((active('heat') ? .45 : 0) + (active('drought') ? .2 : 0)) * (season === 2 ? .7 : 1);
+    const chance = ((active('heat') && !cooling(f) ? .45 : 0) + (active('drought') ? .2 : 0)) * (season === 2 ? .7 : 1);
     if (Math.random() < chance * (1 - f.mat.fire / 100) * (1 - f.wet * .7)) ignite(f);
   }
   if (active('tornado') && h.t >= h.missile) {
@@ -815,16 +929,19 @@ function exposeFloor(f, i, intensity) {
   const depth = clamp(hazard.water - i, 0, 1);
   const rain = active('rain');
   const impact = 1 - f.mat.impact / 100;
+  const foundation = !i && house.foundation ? 1.5 : 1;
+  const roof = top && house.reinforced ? 2 : 1;
+  const leak = top && f.roof && !hazard.sealed;
   let damage = 0, injury = 0;
-  if (rain || depth || active('acid')) {
+  if (rain && (open || !top || !hazard.sealed) || depth || active('acid')) {
     f.wet = 1;
     f.soaked = true;
   }
-  if (rain && (open || top && f.roof || f.type === 'wood')) {
-    injury += (open || top && f.roof ? 5 : 3) * intensity * (1 - f.mat.rain / 100);
+  if (rain && (open || leak || f.type === 'wood' && (!top || !hazard.sealed))) {
+    injury += (open || leak ? 5 : 3) * intensity * (1 - f.mat.rain / 100);
   }
   if (depth) {
-    damage += depth * (i ? 4 : 7) * (1 - f.mat.flood / 100) * (season === 0 ? 1.25 : 1);
+    damage += depth * (i ? 4 : 7) * (1 - f.mat.flood / 100) * (season === 0 ? 1.25 : 1) / foundation;
     if (!f.flooded && depth > .22) {
       f.flooded = true;
       upset(f, 25);
@@ -834,21 +951,27 @@ function exposeFloor(f, i, intensity) {
   }
   if (active('frost')) {
     if (f.wet && f.hp < .9 * f.mat.hp) damage += 9 * f.wet * (1 - f.mat.frost / 100) * (season === 3 ? 1.35 : 1);
-    if (open) injury += 2;
-  }
-  if (snow) {
-    damage += snow * 1.8 / ((1 + i * .5) * f.mat.mass);
-    if (top && snow > 1) {
-      f.roof = true;
-      damage += (snow - 1) * 12;
+    if (!f.gear.heating) {
+      if (open) injury += 2;
+      if (!f.frozen && f.wet && hazard.t > 3) f.frozen = f.newDamage = true;
     }
   }
-  if (active('slide')) damage += (season === 0 ? 1.18 : 1) * 6 / (1 + 2 * i);
-  if (active('drought')) damage += (i ? .6 : 3) * (rain ? .25 : 1);
-  if (active('acid')) damage += (top ? 6 : 4) * (1 - f.mat.rain / 200);
+  if (snow) {
+    const capacity = !i && house.foundation ? 1.3 : 1;
+    damage += snow * 1.8 / ((1 + i * .5) * f.mat.mass * capacity * foundation);
+    if (top && snowLoad() > 1) {
+      f.roof = true;
+      damage += (snowLoad() - 1) * 12 / roof;
+    }
+  }
+  if (hazard.slide) damage += (season === 0 ? 1.18 : 1) * 6 / (1 + 2 * i) / foundation;
+  if (active('drought')) damage += (i ? .6 : 3) * (rain ? .25 : 1) / foundation;
+  if (active('acid')) damage += (top ? 4 + 2 / roof : 4) * (1 - f.mat.rain / 200);
   if (active('hail')) {
-    damage += (top ? 3 : 1) * impact;
-    if (top && Math.random() < step * .26 * intensity * impact) f.roof = true;
+    damage += (top ? 1 + 2 / roof : 1) * impact;
+    if (top && !f.roof && Math.random() < step * .26 * intensity * impact) {
+      if (++f.roofHits >= roof) f.roof = true;
+    }
   }
   if (active('sand') && !f.clogged && hazard.t > 2) {
     f.clogged = f.newDamage = true;
@@ -857,13 +980,14 @@ function exposeFloor(f, i, intensity) {
   if (f.burning > 0) {
     const spread = (1 - depth) * (season === 1 ? 1.4 : season === 3 ? .6 : 1) *
       (active('drought') ? 2 : 1) * (active('heat') ? 1.5 : 1) * (1 + Math.abs(gust));
-    f.burning = Math.max(0, f.burning - step * (1 + (rain ? season === 0 ? 3 : 1.5 : 0) + depth * 6));
+    const extinguish = (1 + (rain ? season === 0 ? 3 : 1.5 : 0) + depth * 6) * (f.gear.sprinklers ? 1.7 : 1);
+    f.burning = Math.max(0, f.burning - step * extinguish);
     damage += 14 * (1 - f.mat.fire / 100);
     injury += 10;
     for (const j of [i + 1, i - 1]) {
       const neighbor = floors[j];
       if (neighbor && !neighbor.ignited && Math.random() < step * .25 * spread *
-          (1 - neighbor.mat.fire / 100) * (f.type === 'smart' ? .5 : 1)) ignite(neighbor);
+          (1 - neighbor.mat.fire / 100) * (f.gear.sprinklers ? .5 : 1)) ignite(neighbor);
     }
   } else if (floors[i - 1]?.burning > 0) injury += 3;
   // Непрерывный урон копим до целого HP. Терпение снимаем один раз за травму.
@@ -891,7 +1015,8 @@ function simulate() {
   if (active('wind') && season === 2) gust *= 1.3;
   if (active('tornado')) gust *= active('wind') ? 2 : 1.55;
   if (hazard) weather(intensity);
-  const shift = quake ? power * (9 * Math.sin(15 * t) + 4 * Math.sin(24 * t)) : 0;
+  const quakePower = quake ? power * (house.dampers ? .5 : 1) : 0;
+  const shift = quakePower * (9 * Math.sin(15 * t) + 4 * Math.sin(24 * t));
   baseV = (shift - base) / step;
   base = shift;
 
@@ -905,7 +1030,8 @@ function simulate() {
   }
   for (const [i, f] of floors.entries()) {
     const pressure = gust * (1 + Math.min(i, 8) * .1);
-    const accel = ((floors[i + 1]?.force || 0) - f.force + pressure * 1280) / f.mat.mass - 1.6 * f.v;
+    const thrust = pressure * 1280 * (house.dampers && active('wind') ? .75 : 1);
+    const accel = ((floors[i + 1]?.force || 0) - f.force + thrust) / f.mat.mass - 1.6 * f.v;
     f.v += accel * step;
     f.x += f.v * step;
     if (!hazard) continue;
@@ -917,9 +1043,11 @@ function simulate() {
       injure(f, 10, 25);
     }
     const windLoad = Math.abs(pressure) * (1 - f.mat.wind / 100);
-    const quakeLoad = quake ? power * (1 - f.mat.quake / 100) / (1 + i * .38) : 0;
+    const quakeLoad = quakePower * (1 - f.mat.quake / 100) / (1 + i * .38);
+    const support = !i && house.foundation;
+    const strain = Math.abs(f.strain) / (support ? 1.3 : 1);
     const damage = breeze || !wind && !quake ? 0 :
-      (windLoad * 3.8 + quakeLoad * 4.7 + Math.abs(f.strain) * .13 + shake * .75) * load;
+      (windLoad * 3.8 + (quakeLoad * 4.7 + strain * .13 + shake * .75) / (support ? 1.5 : 1)) * load;
     const hp = f.hp;
     f.hp -= (damage + exposeFloor(f, i, intensity)) * step;
     if (hp >= f.mat.hp * .4 && f.hp < f.mat.hp * .4) injure(f, 20, 50);
@@ -931,14 +1059,13 @@ function simulate() {
       const pull = pressure * 1030 / p.mass - accel;
       p.v += (pull - 410 * p.dx - 16 * p.v) * step;
       p.dx += p.v * step;
-      p.strength -= (Math.abs(p.dx) * .8 + windLoad * 4 + quakeLoad * 1.6) * load * step;
+      let wear = (Math.abs(p.dx) * .8 + windLoad * 4 + quakeLoad * 1.6) * load;
+      if (active('tornado')) wear += 4 * intensity;
+      if (p.kind === 'window' && active('hail')) wear += 7 * intensity * (1 - f.mat.impact / 100);
+      damagePart(f, p, wear * step);
       if (active('acid')) p.strength -= step * 6 * intensity;
-      if (active('tornado')) p.strength -= step * 4 * intensity;
       if (f.burning) p.strength -= step * 7 * intensity * (1 - f.mat.fire / 100);
-      if (p.kind === 'window') {
-        const abrasion = (active('sand') ? 5 : 0) + (active('hail') ? 7 : 0);
-        p.strength -= step * abrasion * intensity * (1 - f.mat.impact / 100);
-      }
+      if (p.kind === 'window' && active('sand')) p.strength -= step * 5 * intensity * (1 - f.mat.impact / 100);
       if (p.strength <= 0) release(f, i, p);
     }
   }
@@ -1257,6 +1384,28 @@ function drawFire(f) {
       ctx.fill();
     }
   }
+  if (f.gear.sprinklers) {
+    for (const x of [-80, 0, 80]) {
+      box(x - 6, -114, 12, 6, '#eb784b', 2);
+      for (let n = -4; n <= 4; n++) {
+        const t = (time * 2 + n * n * .37) % 1;
+        const y = -108 + t * 90;
+        line('#bbfaff', 2, x + n * t * 10, y, x + n * (t + .1) * 10, y + 8);
+      }
+    }
+  }
+}
+
+function drawShutter(p) {
+  const left = -p.w / 2, top = -p.h / 2;
+  const height = hazard?.shutters ? Math.min(1, hazard.t * 4) * p.h : 0;
+  if (height) {
+    box(left, top, p.w, height, '#49718a', 2);
+    for (let y = 3; y < height; y += 7) box(left + 1, top + y, p.w - 2, 2, '#91c0ce');
+    box(left, top + height - 3, p.w, 4, '#ffc264', 1);
+  }
+  box(left - 2, top - 4, p.w + 4, 8, '#337e8b', 2);
+  box(left + 1, top - 2, (p.w - 2) * p.shutter / shutterStrength, 3, '#90ffd9');
 }
 
 function drawFloor(f, i) {
@@ -1277,7 +1426,20 @@ function drawFloor(f, i) {
     ctx.translate(p.x + p.dx, p.y);
     ctx.rotate(p.dx * .014);
     drawPart(p);
+    if (p.shutter) drawShutter(p);
     ctx.restore();
+  }
+  if (f.gear.heating) {
+    const x = f.type === 'panel' && f.gear.ac ? -53 : -123;
+    line(ink, 7, x, -11, x, -33, x + 12, -33, x + 12, -11);
+    line('#ff9144', 3, x, -11, x, -33, x + 12, -33, x + 12, -11);
+  }
+  if (!i && house.pumps) {
+    line(ink, 9, -124, -13, -150, -13, -150, -5);
+    line('#59cae3', 5, -124, -13, -150, -13, -150, -5);
+    box(-141, -28, 22, 23, '#318cb3', 2);
+    circle(-130, -17, 7, ink);
+    circle(-130, -17, 4, active('flood') ? '#75ffd0' : '#b5e9ff');
   }
   const health = f.hp / f.mat.hp;
   if (health < .9) line(ink, 2.5, -43, -113, -36, -99, -42, -89, -35, -81);
@@ -1304,14 +1466,19 @@ function drawFloor(f, i) {
     }
     if (ice && f.wet && health < .9) line('#aeeaff', 2, -43, -113, -36, -99, -42, -89, -35, -81);
   }
-  if (i === floors.length - 1) {
+  if (i === floors.length - 1 + (preview ? 1 : 0)) {
+    if (house.reinforced) {
+      box(-138, -129, 276, 13, '#32617d', 3);
+      box(-135, -127, 270, 3, '#a3e6ee');
+      for (let x = -127; x < 138; x += 23) circle(x, -120, 2, '#ffcb58');
+    }
     if (f.roof) line(ink, 4, -86, -124, -78, -119, -85, -113);
     if (snow) {
       const depth = 4 + snow * 13;
       box(-134, -124 - depth, 268, depth, '#e4faff', 2);
       for (let x = -126; x < 128; x += 15) circle(x, -121 - depth, 8, '#fff');
     }
-    if (rod) {
+    if (house.rod) {
       line(ink, 4, 94, -124, 94, -158);
       circle(94, -158, 5, '#f0802c');
     }
@@ -1339,6 +1506,16 @@ function draw(time) {
   ctx.scale(scale, scale);
   ctx.rotate(tilt);
   box(-144 + base, -7, 288, 10, '#889ba6', 3);
+  if (house.foundation) {
+    box(-151 + base, -6, 302, 14, '#526b80', 3);
+    for (let x = -140; x <= 140; x += 20) line('#a2bed1', 4, base + x, 5, base + x + 7, -4);
+  }
+  if (house.dampers) {
+    for (const x of [-106, -45, 45, 106]) {
+      box(x + base - 14, -5, 28, 13, ink);
+      for (let y = -3; y < 8; y += 4) box(x + base - 11, y, 22, 2, '#ffb64f');
+    }
+  }
   floors.forEach(drawFloor);
   if (preview) {
     ctx.globalAlpha = .68;
