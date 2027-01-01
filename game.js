@@ -6,25 +6,31 @@ const ctx = canvas.getContext('2d');
 const W = 260, H = 124, step = 1 / 120;
 const ink = '#20354a';
 const materials = {
-  wood: { name: 'Дерево', hp: 100, price: 100, mass: 1, rent: 5, people: 2, color: '#edb777' },
-  brick: { name: 'Кирпич', hp: 220, price: 300, mass: 1.55, rent: 8, people: 3, color: '#de7655' }
+  wood: { name: 'Дерево', hp: 100, price: 100, mass: 1, rent: 5, capacity: 4, comfort: 20, color: '#edb777' },
+  brick: { name: 'Кирпич', hp: 220, price: 300, mass: 1.55, rent: 8, capacity: 6, comfort: 40, color: '#de7655' }
 };
 const events = { wind: 'Сильный ветер', quake: 'Землетрясение' };
 const random = (a, b) => a + Math.random() * (b - a);
 const clamp = (x, min, max) => Math.max(min, Math.min(max, x));
 
-let floors, debris, money, selected, preview, hazard, penalty, base, baseV, gust;
+let floors, debris, money, selected, preview, hazard, recentDeaths, base, baseV, gust;
 let width, height, ground, scale, center, dirty;
 let message = '';
 
-function floor(type) {
+function resident(type) {
+  const need = type === 'wood' ? random(10, 26) : random(25, 46);
+  return { hp: 100, patience: 100, need: Math.floor(need) };
+}
+
+function floor(type, residents) {
   const mat = materials[type];
   function part(kind, x, y, w, h, mass, strength) {
     return { kind, x, y, w, h, mass, strength: strength * random(.7, 1.3) * mat.mass,
       dx: 0, v: 0, loose: false };
   }
   return {
-    type, mat, x: 0, v: 0, hp: mat.hp, people: mat.people,
+    type, mat, x: 0, v: 0, hp: mat.hp,
+    residents: residents ?? Array.from({ length: mat.capacity / 2 }, () => resident(type)),
     parts: [
       part('window', -86, -67, 46, 54, .7, 19),
       part('window', -12, -60, 54, 72, .8, 24),
@@ -39,7 +45,8 @@ function restart() {
   floors = [floor('wood')];
   debris = [];
   money = 500;
-  base = baseV = gust = penalty = 0;
+  base = baseV = gust = 0;
+  recentDeaths = [0, 0];
   hazard = null;
   toggleDebug(false);
   home();
@@ -57,10 +64,56 @@ function toggleDebug(open) {
   $('debug').setAttribute('aria-expanded', open);
 }
 
+function population() {
+  return floors.reduce((n, f) => n + f.residents.length, 0);
+}
+
 function stats() {
   $('money').textContent = money + ' $';
   $('count').textContent = floors.length;
-  $('people').textContent = floors.reduce((n, f) => n + f.people, 0);
+  $('people').textContent = population();
+}
+
+function comfort(f) {
+  let value = f.mat.comfort;
+  if (f.hp < f.mat.hp * .9) value -= 10;
+  for (const p of f.parts) if (p.loose && p.kind !== 'ac') value -= 5;
+  return Math.max(0, value);
+}
+
+function habitable(f) {
+  return f.hp >= f.mat.hp * .25;
+}
+
+function moveInChance(f) {
+  if (!habitable(f)) return 0;
+  const c = comfort(f);
+  const chance = c <= 10 ? 5 : c <= 25 ? 20 : c <= 40 ? 35 : c <= 60 ? 50 : c <= 80 ? 75 : 95;
+  return Math.max(0, chance - Math.min(50, (recentDeaths[0] + recentDeaths[1]) * 5));
+}
+
+const healthStates = [
+  { min: 76, name: 'Здоров', rate: 1, style: '' },
+  { min: 51, name: 'Легко ранен', rate: .8, style: 'wounded' },
+  { min: 26, name: 'Тяжело ранен', rate: .5, style: 'wounded' },
+  { min: 1, name: 'Критическое', rate: 0, style: 'critical' }
+];
+
+function healthState(r) {
+  return healthStates.find(state => r.hp >= state.min);
+}
+
+function showResidents(f) {
+  const full = f.residents.length === f.mat.capacity;
+  const chance = !habitable(f) ? 'Нужен ремонт' : full ? 'Мест нет' : 'Заселение ' + moveInChance(f) + '%';
+  $('occupancy').textContent = 'Жители ' + f.residents.length + '/' + f.mat.capacity;
+  $('comfort').textContent = 'Комфорт ' + comfort(f) + '%';
+  $('chance').textContent = chance;
+  $('tenants').innerHTML = f.residents.map((r, i) => {
+    const state = healthState(r);
+    return `<tr><td>${i + 1}</td><td><b class="${state.style}">${r.hp}</b> ${state.name}</td>
+      <td>${r.patience}</td><td>${r.need}%</td></tr>`;
+  }).join('');
 }
 
 function repairCost(f) {
@@ -72,14 +125,15 @@ function repairCost(f) {
 function refresh() {
   stats();
   const f = floors[selected];
-  const building = !hazard && floors.length > 0;
+  const building = !hazard && population() > 0;
   $('shop').classList.toggle('inactive', !building || !!f || !!preview);
   $('start').hidden = false;
   $('back').hidden = true;
   $('meter').hidden = !hazard;
   $('details').hidden = !building || !f;
+  $('residents').hidden = !building || !f;
   $('placing').hidden = !building || !preview;
-  $('lost').hidden = !!hazard || floors.length > 0;
+  $('lost').hidden = !!hazard || building;
   $('status').hidden = !hazard;
   $('wood').disabled = money < 100;
   $('brick').disabled = money < 300;
@@ -87,11 +141,12 @@ function refresh() {
     $('event').textContent = events[hazard.kind];
     $('hint').textContent = 'Идёт событие';
   } else if (!building) {
-    $('hint').textContent = 'Дом обрушился';
+    $('hint').textContent = (floors.length ? 'В доме не осталось жителей' : 'Дом обрушился') + '\n' + message;
   } else if (preview) {
     $('place').textContent = 'Поставить · ' + preview.mat.price + ' $';
-    $('hint').textContent = 'Этаж ' + (floors.length + 1) + ' · ' + preview.mat.name;
+    $('hint').textContent = 'Этаж ' + (floors.length + 1) + ' · ' + preview.mat.name + ' · Жители ' + preview.residents.length + '/' + preview.mat.capacity;
   } else if (f) {
+    showResidents(f);
     const cost = repairCost(f);
     $('hint').textContent = 'Этаж ' + (selected + 1) + ' · ' + f.mat.name + ' · Прочность ' + Math.ceil(f.hp) + '/' + f.mat.hp;
     $('repair').textContent = cost ? 'Ремонт · ' + cost + ' $' : 'Целый этаж';
@@ -118,12 +173,15 @@ function layout() {
   }
   // Оставляем место под магазин даже во время события.
   ground = Math.round($('shop').getBoundingClientRect().top - $('hint').offsetHeight - 14);
-  const top = document.querySelector('header').getBoundingClientRect().bottom + 18;
-  center = width / 2;
-  scale = Math.min(1.46, (width - 100) / W, (ground - top) / ((floors.length + 1) * H + 18));
+  const card = $('residents').getBoundingClientRect();
+  const side = card.width && card.left + card.right < width - 1;
+  const top = !side && card.height ? card.bottom : document.querySelector('header').getBoundingClientRect().bottom;
+  const left = side ? card.right : 0;
+  scale = Math.min(1.46, (width - left - 100) / W, (ground - top - 18) / ((floors.length + 1) * H + 18));
   scale = Math.max(.05, scale);
+  center = Math.max(width / 2, left + 50 + W * scale / 2);
   $('targets').replaceChildren();
-  if (hazard || preview || !floors.length) return;
+  if (hazard || preview || !population()) return;
   function target(i, click) {
     const button = document.createElement('button');
     Object.assign(button.style, {
@@ -172,29 +230,101 @@ $('place').onclick = () => {
 };
 function replaceFloor(type, cost) {
   const old = floors[selected];
-  const next = floor(type);
-  next.people = old.people;
-  floors[selected] = next;
+  const bonus = type === old.type ? 20 : 30;
+  for (const r of old.residents) r.patience = Math.min(100, r.patience + bonus);
+  floors[selected] = floor(type, old.residents);
   money -= cost;
-  home();
+  home(old.residents.length ? 'Терпение жильцов этажа +' + bonus : 'Этаж восстановлен');
 }
 $('upgrade').onclick = () => replaceFloor('brick', 220);
 $('repair').onclick = () => replaceFloor(floors[selected].type, repairCost(floors[selected]));
 $('start').onclick = () => {
   const choice = $('choice').value;
   const kind = choice === 'random' ? (Math.random() < .5 ? 'wind' : 'quake') : choice;
-  hazard = { kind, t: 0, duration: random(8, 15), direction: Math.random() < .5 ? -1 : 1, broken: 0 };
-  penalty = 0;
+  hazard = { kind, t: 0, duration: random(8, 15), direction: Math.random() < .5 ? -1 : 1,
+    broken: 0, deaths: 0, fine: 0, left: 0, moved: 0, arrived: 0, injured: new Set() };
+  for (const f of floors) {
+    f.startHp = f.hp;
+    f.shaken = false;
+  }
   debris = [];
   toggleDebug(false);
   refresh();
 };
 
+function upset(f, amount) {
+  for (const r of f.residents) r.patience = Math.max(0, r.patience - amount);
+}
+
+function injure(f, min, max, victim = f.residents[Math.floor(Math.random() * f.residents.length)]) {
+  if (!victim) return;
+  victim.hp = Math.max(0, victim.hp - Math.floor(random(min, max + 1)));
+  victim.patience = Math.max(0, victim.patience - 15);
+  if (victim.hp) {
+    hazard.injured.add(victim);
+    return;
+  }
+  hazard.injured.delete(victim);
+  hazard.deaths++;
+  hazard.fine += f.mat.rent * 5;
+  f.residents.splice(f.residents.indexOf(victim), 1);
+  upset(f, 20);
+  stats();
+}
+
+function settleResidents() {
+  const displaced = [];
+  const available = [];
+  for (const f of floors) {
+    const c = comfort(f);
+    f.residents = f.residents.filter(r => {
+      const gap = Math.trunc((c - r.need) / 10);
+      const bonus = f.hp === f.startHp ? 10 : 0;
+      if (r.patience) r.patience = clamp(r.patience + gap * (gap < 0 ? 5 : 3) + bonus, 0, 100);
+      if (!r.patience) hazard.left++;
+      return r.patience > 0;
+    });
+    if (!habitable(f)) displaced.push(...f.residents.splice(0));
+    else available.push(f);
+  }
+  // Сначала даём места своим жильцам, затем разыгрываем оставшиеся места.
+  for (const r of displaced) {
+    const target = available.find(f => f.residents.length < f.mat.capacity);
+    if (target) {
+      target.residents.push(r);
+      hazard.moved++;
+    } else hazard.left++;
+  }
+  let income = -hazard.fine;
+  const occupied = population() > 0;
+  for (const f of floors) {
+    income -= f.mat.price / 100;
+    for (const r of f.residents) {
+      income += f.mat.rent * healthState(r).rate - 1;
+      r.hp = Math.min(100, r.hp + 15);
+    }
+    if (!occupied) continue;
+    const chance = moveInChance(f);
+    for (let slot = f.residents.length; slot < f.mat.capacity; slot++) {
+      if (Math.random() * 100 >= chance) continue;
+      f.residents.push(resident(f.type));
+      hazard.arrived++;
+    }
+  }
+  recentDeaths = [recentDeaths[1], hazard.deaths];
+  return income;
+}
+
 function finish() {
-  const income = floors.reduce((sum, f) => sum + f.people * (f.mat.rent - 1) - f.mat.price / 100, 0) - penalty;
+  const income = settleResidents();
   const change = Math.max(-money, Math.round(income));
   money += change;
-  const result = 'Оторвано деталей · ' + hazard.broken + '  /  ' + (change >= 0 ? '+' : '') + change + ' $';
+  const balance = (change >= 0 ? '+' : '') + change + ' $';
+  const moves = 'Заселились ' + hazard.arrived + ' · Съехали ' + hazard.left +
+    (hazard.moved ? ' · Переселились ' + hazard.moved : '');
+  const result = 'Оторвано ' + hazard.broken + ' · Ранены ' + hazard.injured.size +
+    ' · Погибли ' + hazard.deaths + ' · ' + balance + '\n' + moves +
+    (hazard.fine ? ' · Штраф ' + hazard.fine + ' $' : '');
   hazard = null;
   home(result);
 }
@@ -203,6 +333,11 @@ function finish() {
 function release(f, i, p) {
   p.loose = true;
   hazard.broken++;
+  if (f.residents.length) {
+    if (p.kind !== 'ac') upset(f, 5);
+    if (p.kind === 'window') injure(f, 5, 15);
+    else injure(f, 10, 25);
+  }
   const direction = gust ? Math.sign(gust) : Math.sign(p.x);
   debris.push({
     ...p, x: f.x + p.x + p.dx, y: -i * H + p.y,
@@ -220,11 +355,17 @@ function chip(f, i, x, y, size) {
 function collapse(i) {
   const fallen = floors.splice(i);
   fallen.forEach((f, j) => {
-    penalty += f.people * f.mat.rent * 5;
+    for (const r of [...f.residents]) injure(f, 60, 100, r);
+    hazard.left += f.residents.length;
+    f.residents = [];
     for (const p of f.parts) if (!p.loose) release(f, i + j, p);
     for (let n = 0; n < 20; n++) chip(f, i + j, random(-115, 115), random(-115, -12), random(15, 54));
   });
-  floors.forEach((f, j) => { f.hp -= j === i - 1 ? 35 : 5; });
+  floors.forEach((f, j) => {
+    upset(f, 20);
+    f.hp -= j === i - 1 ? 35 : 5;
+    if (j === i - 1 && f.hp > 0) injure(f, 20, 50);
+  });
   stats();
 }
 
@@ -288,11 +429,17 @@ function simulate() {
     if (!hazard) continue;
 
     const shake = Math.abs(accel) / 1700;
+    if (!f.shaken && (shake >= 1 || Math.abs(f.strain) >= 10)) {
+      f.shaken = true;
+      upset(f, 10);
+      injure(f, 10, 25);
+    }
     const load = wind ? Math.abs(pressure) * (f.type === 'wood' ? 1 : .85)
       : power * (f.type === 'wood' ? .9 : .95) / (1 + i * .38);
     const damage = load * (wind ? 3.8 : 4.7) + Math.abs(f.strain) * .13 + shake * .75;
     const hp = f.hp;
     f.hp -= damage * step;
+    if (hp >= f.mat.hp * .4 && f.hp < f.mat.hp * .4) injure(f, 20, 50);
     if (Math.floor(hp / 9) !== Math.floor(f.hp / 9)) {
       for (let n = 0; n < 4; n++) chip(f, i, random(-125, 125), random(-100, -12), random(4, 14));
     }
@@ -512,7 +659,7 @@ function draw(time) {
   if (hazard) {
     $('timer').textContent = Math.ceil(hazard.duration - hazard.t) + ' с';
     $('bar').style.width = (100 - 100 * hazard.t / hazard.duration) + '%';
-    $('hint').textContent = 'Оторвано деталей · ' + hazard.broken;
+    $('hint').textContent = 'Оторвано деталей ' + hazard.broken + ' · Ранены ' + hazard.injured.size + ' · Погибли ' + hazard.deaths;
   }
 }
 

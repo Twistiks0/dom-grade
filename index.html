@@ -31,6 +31,29 @@
     .stats span { padding: 0 17px; font-size: 18px; white-space: nowrap; gap: 7px }
     .stats span + span { border-left: 2px solid #dfe8ee }
     #debug { background: #f9fcff; min-height: 46px }
+    #residents {
+      position: absolute; top: calc(max(18px, env(safe-area-inset-top)) + 60px); left: var(--edge);
+      width: min(386px, 100% - 2 * var(--edge)); padding: 10px 12px; background: white;
+      border: 2px solid; border-radius: 14px; box-shadow: 0 4px var(--ink);
+      font-size: 13px; font-variant-numeric: tabular-nums; max-height: 35vh; overflow: auto
+    }
+    #residents div { display: flex; justify-content: space-between; gap: 4px }
+    #chance { color: #295f91 }
+    table { width: 100%; border-collapse: collapse; margin-top: 7px; text-align: center }
+    th { font-size: 12px; color: #48607a; background: #eef6fd }
+    td, th { padding: 5px 2px }
+    tr + tr { border-top: 1px solid #dfe8ee }
+    td:nth-child(2) { text-align: left; font-weight: normal }
+    td b { display: inline-block; text-align: center; min-width: 32px; border-radius: 5px; background: #9ee7b2 }
+    td .wounded { background: #ffc888 }
+    td .critical { background: #ffa091 }
+    @media (max-width: 900px) and (min-height: 511px), (max-width: 639px) {
+      #residents { left: 50%; transform: translateX(-50%) }
+    }
+    @media (max-width: 370px) {
+      #residents { font-size: 12px; padding: 8px 6px }
+      th { font-size: 11px }
+    }
     #panel {
       position: absolute; top: calc(max(18px, env(safe-area-inset-top)) + 60px); right: var(--edge);
       width: min(292px, 92%); padding: 18px; background: white; border: 2px solid;
@@ -57,7 +80,7 @@
       position: absolute; bottom: 0; width: 100%; text-align: center; display: grid;
       padding: 0 12px max(25px, env(safe-area-inset-bottom))
     }
-    #hint { color: white; font-size: 15px; line-height: 20px; padding: 14px 0; min-height: 48px }
+    #hint { color: white; font-size: 15px; line-height: 20px; padding: 14px 0; min-height: 48px; white-space: pre-line }
     .row { grid-area: 2 / 1; width: 100%; margin: auto; gap: 12px; max-width: 720px }
     #shop.inactive { visibility: hidden }
     #meter { width: min(80%, 440px); background: #1c344b; border-radius: 6px; overflow: hidden }
@@ -100,6 +123,8 @@
       footer { padding-bottom: 10px }
       #status { top: 61px; padding: 4px 9px; font-size: 14px }
       #panel { top: 62px; max-height: calc(100% - 70px) }
+      #residents { top: 62px; max-height: calc(100% - 165px); width: min(342px, 94%); padding: 8px; font-size: 12px }
+      td, th { padding: 3px 1px }
     }
   </style>
 </head>
@@ -123,6 +148,13 @@
       <svg viewBox="0 0 24 24"><path d="M2 7h4m6 0h10M2 17h10m6 0h4"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></svg>Дебаг
     </button>
   </header>
+  <aside id="residents" hidden>
+    <div><span id="occupancy"></span><span id="comfort"></span><span id="chance"></span></div>
+    <table>
+      <thead><tr><th>№</th><th>Здоровье (HP)</th><th>Терпение</th><th>Нужный комфорт</th></tr></thead>
+      <tbody id="tenants"></tbody>
+    </table>
+  </aside>
   <div id="status" hidden><span id="event"></span><span id="timer"></span></div>
   <footer>
     <div id="hint" aria-live="polite"></div>
