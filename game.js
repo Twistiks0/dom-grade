@@ -20,14 +20,15 @@ const materials = {
 const levels = Object.keys(materials);
 const equipment = {
   shutters: ['Защитные ставни', 40, 'При граде, ветре и торнадо принимают 80% урона окнам до поломки.'],
-  heating: ['Отопление', 60, 'Зимой +15% комфорта вместо −30%. Защищает жильцов и трубы от мороза.'],
+  heating: ['Отопление', 60, 'Зимой +15% комфорта и нет штрафа за холод. Защищает жильцов и трубы от мороза.'],
   ac: ['Кондиционер', 50, 'Летом +15% комфорта вместо −15%. Спасает от жары, но может сорваться.'],
   sprinklers: ['Пожаротушение', 0, 'Автоматически тушит огонь на 70% быстрее. Шанс распространения вдвое ниже.'],
   pumps: ['Водооткачивающие насосы', 90, 'Вода поднимается вдвое медленнее. Этажи сохнут вдвое быстрее.'],
   foundation: ['Укрепление фундамента', 150, 'Прочность +50%, допустимая нагрузка +30%. Вдвое меньше риск просадки.'],
   dampers: ['Сейсмические амортизаторы', 120, 'Раскачивание при землетрясении −50%, при ветре −25%. Меньше трещин.'],
   reinforced: ['Усиленная крыша', 100, 'Вдвое прочнее. Выдерживает на 75% больше снега. Риск протечки −80%.'],
-  rod: ['Громоотвод', 50, 'Отводит 95% ударов молнии в землю.']
+  rod: ['Громоотвод', 50, 'Отводит 95% ударов молнии в землю.'],
+  solar: ['Солнечные панели', 80, 'Снижают счёт за электричество на 40%, летом на 60%.']
 };
 const shutterStrength = 36;
 const events = {
@@ -45,6 +46,25 @@ const frequent = [
   ['wind', 'rain', 'hail'], ['snow', 'frost', 'wind']
 ];
 const seasons = ['Весна', 'Лето', 'Осень', 'Зима'];
+const seasonalPairs = [['rain+lightning'], ['rain+lightning'], ['wind+rain'], ['wind+snow', 'rain+frost']];
+const anomalies = {
+  early: ['Ранняя весна', 'Весь снег на крыше тает сразу.'],
+  rainy: ['Дождливая весна', 'Оба события сопровождает сильный дождь.'],
+  arid: ['Засушливое лето', 'Огонь распространяется вдвое быстрее обычного летнего темпа.'],
+  indian: ['Бабье лето', 'Летние бонусы действуют вместе с осенними.'],
+  storm: ['Штормовая осень', 'Оба события сопровождает сильный ветер.'],
+  warm: ['Тёплая зима', 'Нет расходов и штрафов за отопление. Жильцы и трубы не замерзают.'],
+  harsh: ['Суровая зима', 'Зимние штрафы усилены на 50%.'],
+  calm: ['Спокойный сезон', 'Сила всех катастроф снижена на 30%.'],
+  combo: ['Аномальный сезон', 'В каждом событии две катастрофы одновременно.']
+};
+const seasonalAnomalies = [['early', 'rainy'], ['arid'], ['indian', 'storm'], ['warm', 'harsh']];
+const landscapes = [
+  ['#b9e2ff', '#edf9ff', '#92ca88', '#63988b'],
+  ['#80d4ff', '#fff6cf', '#6aba78', '#398a70'],
+  ['#ffc696', '#fff1cb', '#e39249', '#b65e44'],
+  ['#a8c9ec', '#f0f9ff', '#f5fbff', '#bbdaef']
+];
 const round = value => Math.round(value * 100) / 100;
 const cash = value => (round(value) || 0).toLocaleString('ru-RU') + ' $';
 const signed = value => (value > 0 ? '+' : '') + cash(value);
@@ -54,26 +74,63 @@ const clamp = (x, min, max) => Math.max(min, Math.min(max, x));
 let floors, debris, money, selected, preview, hazard, recentDeaths, base, baseV, gust;
 let width, height, ground, scale, center, dirty;
 let message = '';
-let season, eventCount, streak;
+let season, anomaly, climate, eventCount, streak;
 let snow, tilt, house;
 
 const active = kind => hazard?.kinds.includes(kind);
 const pick = list => list[Math.floor(Math.random() * list.length)];
 
+function setSeason(index, modifier = '') {
+  season = index;
+  anomaly = modifier;
+  const summer = season === 1 || anomaly === 'indian';
+  const winter = season === 3 ? (anomaly === 'harsh' ? 1.5 : 1) : 0;
+  climate = {
+    summer, winter,
+    cold: anomaly === 'warm' ? 0 : winter,
+    repair: season === 0 ? -15 : 25 * winter,
+    build: summer ? -10 : 20 * winter,
+    electricity: season === 1 ? 25 : 40 * winter,
+    spread: season === 1 ? (anomaly === 'arid' ? 2.8 : 1.4) : winter ? .6 : 1,
+    companion: anomaly === 'rainy' ? 'rain' : anomaly === 'storm' ? 'wind' : ''
+  };
+  if (anomaly === 'early' && snow) {
+    snow = 0;
+    if (!house.reinforced || Math.random() >= .8) floors.at(-1).wet = 1;
+  }
+  $('seasonChoice').value = season + ':' + anomaly;
+}
+
+function nextSeason() {
+  const next = (season + 1) % seasons.length;
+  setSeason(next, Math.random() < .2 ? pick([...seasonalAnomalies[next], 'calm', 'combo']) : '');
+}
+
 function chooseEvents() {
   const first = $('choice').value;
-  if (first.includes('+')) return first.split('+');
-  if (first === 'breeze') return [first];
-  if (first !== 'random') return [first, $('second').value].filter(Boolean);
+  const pool = [...Object.keys(events), ...frequent[season], ...frequent[season]];
+  function drawKind(exclude) {
+    const options = pool.filter(kind => kind !== exclude);
+    const kind = pick(options);
+    return season === 2 && kind === 'fire' && Math.random() < .3
+      ? pick(options.filter(other => other !== 'fire')) : kind;
+  }
+  const extra = climate.companion;
+  if (first !== 'random') {
+    const kinds = first.includes('+') ? first.split('+') : [first, $('second').value].filter(Boolean);
+    if (extra) return [extra, kinds.find(kind => kind !== extra && kind !== 'breeze') || drawKind(extra)];
+    if (first === 'breeze' && anomaly === 'combo') return ['wind', drawKind('wind')];
+    if (anomaly === 'combo' && kinds.length === 1) kinds.push(drawKind(first));
+    return kinds;
+  }
+  if (extra) return [extra, drawKind(extra)];
   const roll = Math.random() * 100;
   const { combined } = difficulty();
   if (roll >= combined && roll < combined + 10) return ['breeze'];
-  const pool = [...Object.keys(events), ...frequent[season], ...frequent[season]];
-  const kind = pick(pool);
-  if (roll >= combined) return [kind];
-  const seasonal = [['rain+lightning'], ['rain+lightning'], ['wind+rain'], ['wind+snow', 'rain+frost']];
-  if (Math.random() < .35) return pick(seasonal[season]).split('+');
-  return [kind, pick(pool.filter(other => other !== kind))];
+  if (roll >= combined) return [drawKind()];
+  if (Math.random() < .35) return pick(seasonalPairs[season]).split('+');
+  const kind = drawKind();
+  return [kind, drawKind(kind)];
 }
 
 function eventName(kinds) {
@@ -83,8 +140,8 @@ function eventName(kinds) {
 }
 
 function difficulty() {
-  const strength = Math.min(300, 30 + Math.floor(eventCount * 1.5));
-  const combined = eventCount < 4 ? 0 : Math.min(30, 5 + eventCount);
+  const strength = round(Math.min(300, 30 + Math.floor(eventCount * 1.5)) * (anomaly === 'calm' ? .7 : 1));
+  const combined = anomaly === 'combo' || climate.companion ? 100 : eventCount < 4 ? 0 : Math.min(30, 5 + eventCount);
   return { strength, combined };
 }
 
@@ -136,7 +193,7 @@ function restart() {
   floors = [floor('wood')];
   debris = [];
   money = 500;
-  season = Math.floor(Math.random() * seasons.length);
+  setSeason(Math.floor(Math.random() * seasons.length));
   eventCount = streak = 0;
   base = baseV = gust = 0;
   snow = tilt = 0;
@@ -165,10 +222,53 @@ function population() {
 
 function stats() {
   $('money').textContent = cash(money);
-  $('season').textContent = seasons[season] + ' · ' + (eventCount % 2 + 1) + '/2';
+  $('season').textContent = seasons[season] + ' · ' + (eventCount % 2 + 1) + '/2 ' + (anomaly ? '!' : '›');
+  $('calendar').classList.toggle('unusual', !!anomaly);
+  $('calendar').disabled = !!hazard;
   $('count').textContent = floors.length;
   $('people').textContent = population();
 }
+
+function seasonTitle() {
+  return seasons[season] + (anomaly ? ' · ' + anomalies[anomaly][0] : '');
+}
+
+$('calendar').onclick = () => {
+  const { summer, winter, cold, electricity, spread } = climate;
+  const benefits = [], penalties = [];
+  if (season === 0) {
+    benefits.push(['Ремонт', '−15%'], ['Шанс заселения', '+20%'], ['Тушение огня дождём', 'быстрее']);
+    penalties.push(['Прочность фундамента', '−15%'], ['Урон от затопления', '+25%'], ['Талый снег', 'сырость']);
+  }
+  if (summer) {
+    benefits.push(['Доход с жильцов', '+20%'], ['Строительство', '−10%'], ['Высыхание этажей', '×2'],
+      ['Эффективность панелей', '+50%'], ['Комфорт с кондиционером', '+15%']);
+  }
+  if (season === 1) {
+    penalties.push(['Распространение огня', '+' + Math.round((spread - 1) * 100) + '%'], ['Комфорт без кондиционера', '−15%']);
+  }
+  if (season === 2) {
+    benefits.push(['Улучшение этажа', '−15%'], ['Оборудование', '−20%'], ['Риск пожара', '−30%']);
+    penalties.push(['Сила ветра', '+30%'], ['Раскачивание', '+20%'], ['Комфорт', '−5%'], ['Гниение повреждённого дерева', '−0,5 HP/с']);
+  }
+  if (winter) {
+    benefits.push(['Распространение огня', '−40%'], ['Добровольный выезд', '−25%'],
+      ['Скорость затопления', '−30%'], ['Комфорт с отоплением', '+15%']);
+    penalties.push(['Ремонт', '+' + climate.repair + '%'], ['Строительство', '+' + climate.build + '%'],
+      ['Урон мокрым трещинам в мороз', '+' + 35 * winter + '%'], ['Снег на крыше', winter > 1 ? 'нагрузка +50%' : 'копится']);
+    if (cold) penalties.push(['Комфорт без отопления', '−' + 30 * cold + '%'],
+      ['Терпение без отопления', '−' + 20 * cold], ['Отопление за жильца', cash(cold)]);
+  }
+  if (electricity) penalties.push(['Расход электричества', '+' + electricity + '%']);
+  const rows = items => items.map(([name, value]) => lineItem(name, value)).join('');
+  $('seasonTitle').textContent = seasons[season] + ' · Событие ' + (eventCount % 2 + 1) + ' из 2';
+  $('seasonInfo').innerHTML = (anomaly ? '<div class="notice"><b>' + anomalies[anomaly][0] + '</b><br>' + anomalies[anomaly][1] + '</div>' : '') +
+    '<h3>Бонусы</h3>' + rows(benefits) + '<h3>Штрафы</h3>' + rows(penalties) +
+    '<h3>Частые события</h3>' + [...frequent[season].map(key => events[key]), ...seasonalPairs[season].map(key => pairs[key])].join(', ') +
+    '<p>Дальше — ' + seasons[(season + 1) % seasons.length].toLowerCase() + '. Шанс аномалии при смене сезона — 20%.</p>';
+  $('calendarDialog').showModal();
+  $('seasonTitle').parentElement.scrollTop = 0;
+};
 
 function cooling(f) {
   return !f.blackout && !f.clogged && f.parts.some(p => p.kind === 'ac' && !p.loose);
@@ -181,9 +281,10 @@ function comfort(f) {
   if (f.blackout) value -= 10;
   if (f.clogged) value -= 15;
   if (f.roof && f === floors.at(-1)) value -= 15;
-  if (season === 1) value += cooling(f) ? 15 : -15;
-  else if (active('heat') && !cooling(f)) value -= 15;
-  if (season === 3) value += f.gear.heating ? 15 : -30;
+  if (climate.summer && cooling(f)) value += 15;
+  else if ((season === 1 || active('heat')) && !cooling(f)) value -= 15;
+  if (season === 2) value -= 5;
+  if (season === 3) value += f.gear.heating ? 15 : -30 * climate.cold;
   if (f.hp < f.mat.hp * .9) value -= 10;
   for (const p of f.parts) if (p.loose && (p.kind === 'window' || p.kind === 'balcony')) value -= 5;
   return clamp(value, 0, 100);
@@ -238,7 +339,7 @@ function showResidents(f) {
 }
 
 function buildCost(mat) {
-  return round(mat.price * (season === 1 ? .9 : season === 3 ? 1.2 : 1));
+  return round(mat.price * (1 + climate.build / 100));
 }
 
 function upgrade(f) {
@@ -288,7 +389,7 @@ function repairRate(f) {
 }
 
 function repairUnit(f) {
-  return f.mat.price / 100 * (season === 0 ? .85 : season === 3 ? 1.25 : 1);
+  return f.mat.price / 100 * (1 + climate.repair / 100);
 }
 
 function repairCost(f) {
@@ -309,7 +410,7 @@ function showRepair(f) {
     total += cost * job.rate / rate;
     return lineItem(job.name, cash(round(total) - before));
   }).join('');
-  $('repairNote').textContent = seasons[season] + (season === 0 ? ' −15%' : season === 3 ? ' +25%' : '') +
+  $('repairNote').textContent = seasons[season] + (climate.repair ? ' ' + (climate.repair > 0 ? '+' : '') + climate.repair + '%' : '') +
     ' · Лимит ' + cash(f.mat.price * .7) + ' · Бюджет ' + cash(money);
   for (const button of $('options').children) {
     const price = round(cost / Number(button.value));
@@ -361,6 +462,7 @@ function refresh() {
   $('forecast').textContent = '№ ' + (eventCount + 1) + ' · Сила ' + strength + '%';
   $('available').textContent = 'Открыто ' + levels.filter(type => materials[type].unlock <= eventCount).length + ' из ' + levels.length;
   $('meter').hidden = !hazard;
+  $('seasonChoice').disabled = !building;
   $('details').hidden = !building || !f;
   $('residents').hidden = !building || !f;
   $('placing').hidden = !building || !preview;
@@ -389,7 +491,8 @@ function refresh() {
       $('upgrade').disabled = locked || money < next.cost;
     }
   } else {
-    $('hint').textContent = message || 'Нажми на этаж для ремонта и установки оборудования';
+    $('hint').textContent = anomaly ? anomalies[anomaly][0] + ' · Нажми на сезон' :
+      message || 'Нажми на этаж для ремонта и установки оборудования';
     $('risk').textContent = 'Две катастрофы одновременно · ' + combined + '%';
   }
   layout();
@@ -455,7 +558,7 @@ $('cash').onclick = () => { money = round(money + 1000); refresh(); };
 function gearGroups(f) {
   const groups = [['На этаже', ['shutters', 'heating', 'ac', 'sprinklers'], f.gear]];
   if (f === floors[0]) groups.push(['В основании · весь дом', ['pumps', 'foundation', 'dampers'], house]);
-  if (f === floors.at(-1)) groups.push(['На крыше · переносятся при достройке', ['reinforced', 'rod'], house]);
+  if (f === floors.at(-1)) groups.push(['На крыше · переносятся при достройке', ['reinforced', 'rod', 'solar'], house]);
   return groups;
 }
 
@@ -562,6 +665,17 @@ for (const button of $('options').children) {
     repair(floors[selected], Number(button.value));
   };
 }
+for (const [i, name] of seasons.entries()) {
+  $('seasonChoice').add(new Option(name, i + ':'));
+  for (const key of [...seasonalAnomalies[i], 'calm', 'combo']) {
+    $('seasonChoice').add(new Option(name + ' · ' + anomalies[key][0], i + ':' + key));
+  }
+}
+$('seasonChoice').onchange = () => {
+  const [index, modifier] = $('seasonChoice').value.split(':');
+  setSeason(Number(index), modifier);
+  refresh();
+};
 for (const [kind, name] of Object.entries(events)) {
   $('choice').add(new Option(name, kind));
   $('second').add(new Option(name, kind));
@@ -628,18 +742,19 @@ function settleResidents() {
   for (const f of floors) {
     f.burning = 0;
     if (!f.soaked) {
-      const drying = season === 1 || active('heat') || active('drought') ? 1 : .5;
+      const drying = climate.summer || active('heat') || active('drought') ? 1 : .5;
       f.wet = Math.max(0, f.wet - drying * (house.pumps ? 2 : 1));
       if (f.wet < .6) f.flooded = false;
     }
     if (active('heat') && !cooling(f)) upset(f, 25);
-    if (season === 3 && !f.gear.heating) upset(f, 20);
+    if (climate.cold && !f.gear.heating) upset(f, 20 * climate.cold);
     const c = comfort(f);
     f.residents = f.residents.filter(r => {
       const gap = Math.trunc((c - r.need) / 10);
       const bonus = damaged(f) ? 0 : 10;
       if (active('heat') && !cooling(f) && Math.random() < .18) r.patience = 0;
       if (r.patience) r.patience = clamp(r.patience + gap * (gap < 0 ? 5 : 3) + bonus, 0, 100);
+      if (!r.patience && season === 3 && Math.random() < .25) r.patience = 1;
       if (!r.patience) hazard.left++;
       return r.patience > 0;
     });
@@ -691,13 +806,13 @@ function finish() {
     ['Комбинированная катастрофа', hazard.kinds.length > 1 && payers ? 20 : 0]
   ];
   const rent = round(payments.reduce((sum, p) => sum + p.rent, 0));
-  const summer = season === 1;
-  const winter = season === 3;
+  const { summer, cold } = climate;
   const income = round(rent * (summer ? 1.2 : 1));
   const percent = bonuses.reduce((sum, [, rate]) => sum + rate, 0);
   const bonus = round(income * percent / 100);
-  const electricity = round(payers * (summer ? 1.25 : winter ? 1.4 : 1));
-  const heating = winter ? payments.reduce((sum, p, i) => sum + (floors[i].gear.heating ? p.people : 0), 0) : 0;
+  const solar = house.solar ? (summer ? 60 : 40) : 0;
+  const electricity = round(payers * (1 + climate.electricity / 100) * (1 - solar / 100));
+  const heating = cold * payments.reduce((sum, p, i) => sum + (floors[i].gear.heating ? p.people : 0), 0);
   const lift = floors.length > 1 ? floors.length * 2 : 0;
   const expenses = round(upkeep + electricity + heating + lift);
   const net = round(income + bonus - expenses - hazard.fine);
@@ -706,7 +821,7 @@ function finish() {
   const change = round(money - before);
   eventCount++;
   $('reportTitle').textContent = eventName(hazard.kinds);
-  $('period').textContent = seasons[season] + ' · Событие ' + eventCount + ' · Сила ' + hazard.strength + '%';
+  $('period').textContent = seasonTitle() + ' · Событие ' + eventCount + ' · Сила ' + hazard.strength + '%';
   const unlocked = Object.values(materials).find(mat => mat.unlock === eventCount);
   $('unlocked').hidden = !unlocked || !payers;
   if (unlocked) $('unlocked').textContent = 'Открыт новый уровень · ' + unlocked.name;
@@ -744,10 +859,15 @@ function finish() {
     bonuses.map(([name, rate]) => lineItem(name, rate ? '+' + rate + '%' : '—')).join('') +
     '<h3>Расходы</h3>' +
     lineItem('Этажи · 1% стоимости', cash(upkeep)) +
-    lineItem('Электричество' + (summer ? ' +25%' : winter ? ' +40%' : ''), cash(electricity)) +
+    lineItem('Электричество' + (climate.electricity ? ' +' + climate.electricity + '%' : '') +
+      (solar ? ' · Панели −' + solar + '%' : ''), cash(electricity)) +
     lineItem('Отопление', cash(heating)) +
     lineItem('Лифт', cash(lift));
-  if (eventCount % 2 === 0) season = (season + 1) % seasons.length;
+  $('newSeason').hidden = !payers || eventCount % 2 !== 0;
+  if (!$('newSeason').hidden) {
+    nextSeason();
+    $('newSeason').textContent = 'Новый сезон · ' + seasonTitle() + (anomaly ? ' — ' + anomalies[anomaly][1] : '');
+  }
   hazard = null;
   home('Итог события · ' + signed(change));
   $('audit').open = false;
@@ -781,7 +901,7 @@ function chip(f, i, x, y, size) {
 
 function collapse(i) {
   snow = 0;
-  house.rod = house.reinforced = false;
+  house.rod = house.reinforced = house.solar = false;
   hazard.sealed = false;
   if (!i) tilt = 0;
   const fallen = floors.splice(i);
@@ -865,8 +985,13 @@ function ignite(f) {
   upset(f, 30);
 }
 
+function foundationStrength(i) {
+  if (i) return 1;
+  return (house.foundation ? 1.5 : 1) * (season === 0 ? .85 : 1);
+}
+
 function snowLoad() {
-  return snow / (house.reinforced ? 1.75 : 1);
+  return snow * (climate.winter || 1) / (house.reinforced ? 1.75 : 1);
 }
 
 function weather(intensity) {
@@ -906,7 +1031,7 @@ function weather(intensity) {
         f.blackout = true;
         upset(f, 10);
       }
-      if (Math.random() < .22 * (1 - f.mat.fire / 100)) ignite(f);
+      if (Math.random() < .22 * (season === 2 ? .7 : 1) * (1 - f.mat.fire / 100)) ignite(f);
     }
   }
   if (dry && !h.heatCheck && progress > .25) {
@@ -929,7 +1054,7 @@ function exposeFloor(f, i, intensity) {
   const depth = clamp(hazard.water - i, 0, 1);
   const rain = active('rain');
   const impact = 1 - f.mat.impact / 100;
-  const foundation = !i && house.foundation ? 1.5 : 1;
+  const foundation = foundationStrength(i);
   const roof = top && house.reinforced ? 2 : 1;
   const leak = top && f.roof && !hazard.sealed;
   let damage = 0, injury = 0;
@@ -950,21 +1075,21 @@ function exposeFloor(f, i, intensity) {
     if (f.submerged > 2.5) injury += 15;
   }
   if (active('frost')) {
-    if (f.wet && f.hp < .9 * f.mat.hp) damage += 9 * f.wet * (1 - f.mat.frost / 100) * (season === 3 ? 1.35 : 1);
-    if (!f.gear.heating) {
+    if (f.wet && f.hp < .9 * f.mat.hp) damage += 9 * f.wet * (1 - f.mat.frost / 100) * (1 + .35 * climate.winter);
+    if (!f.gear.heating && anomaly !== 'warm') {
       if (open) injury += 2;
       if (!f.frozen && f.wet && hazard.t > 3) f.frozen = f.newDamage = true;
     }
   }
   if (snow) {
     const capacity = !i && house.foundation ? 1.3 : 1;
-    damage += snow * 1.8 / ((1 + i * .5) * f.mat.mass * capacity * foundation);
+    damage += snow * (climate.winter || 1) * 1.8 / ((1 + i * .5) * f.mat.mass * capacity * foundation);
     if (top && snowLoad() > 1) {
       f.roof = true;
       damage += (snowLoad() - 1) * 12 / roof;
     }
   }
-  if (hazard.slide) damage += (season === 0 ? 1.18 : 1) * 6 / (1 + 2 * i) / foundation;
+  if (hazard.slide) damage += 6 / (1 + 2 * i) / foundation;
   if (active('drought')) damage += (i ? .6 : 3) * (rain ? .25 : 1) / foundation;
   if (active('acid')) damage += (top ? 4 + 2 / roof : 4) * (1 - f.mat.rain / 200);
   if (active('hail')) {
@@ -978,7 +1103,7 @@ function exposeFloor(f, i, intensity) {
     upset(f, 10);
   }
   if (f.burning > 0) {
-    const spread = (1 - depth) * (season === 1 ? 1.4 : season === 3 ? .6 : 1) *
+    const spread = (1 - depth) * climate.spread *
       (active('drought') ? 2 : 1) * (active('heat') ? 1.5 : 1) * (1 + Math.abs(gust));
     const extinguish = (1 + (rain ? season === 0 ? 3 : 1.5 : 0) + depth * 6) * (f.gear.sprinklers ? 1.7 : 1);
     f.burning = Math.max(0, f.burning - step * extinguish);
@@ -998,7 +1123,8 @@ function exposeFloor(f, i, intensity) {
     for (const r of [...f.residents]) injure(f, loss, loss, r, f.exposed ? 0 : 15);
     f.exposed = true;
   }
-  return damage * intensity;
+  const rot = season === 2 && f.type === 'wood' && f.hp < f.mat.hp ? .5 : 0;
+  return damage * intensity + rot;
 }
 
 function simulate() {
@@ -1012,11 +1138,12 @@ function simulate() {
   const power = hazard ? clamp(Math.min(t, hazard.duration - t) * 2, 0, 1) * Math.min(intensity, 1.25) : 0;
   gust = wind ? power * hazard.direction * (.62 + .38 * Math.sin(t * 4) + .27 * Math.sin(t * 11)) : 0;
   if (breeze) gust *= .12;
-  if (active('wind') && season === 2) gust *= 1.3;
+  if (season === 2) gust *= 1.3;
   if (active('tornado')) gust *= active('wind') ? 2 : 1.55;
   if (hazard) weather(intensity);
   const quakePower = quake ? power * (house.dampers ? .5 : 1) : 0;
-  const shift = quakePower * (9 * Math.sin(15 * t) + 4 * Math.sin(24 * t));
+  const sway = season === 2 ? 1.2 : 1;
+  const shift = sway * quakePower * (9 * Math.sin(15 * t) + 4 * Math.sin(24 * t));
   baseV = (shift - base) / step;
   base = shift;
 
@@ -1030,7 +1157,7 @@ function simulate() {
   }
   for (const [i, f] of floors.entries()) {
     const pressure = gust * (1 + Math.min(i, 8) * .1);
-    const thrust = pressure * 1280 * (house.dampers && active('wind') ? .75 : 1);
+    const thrust = sway * pressure * 1280 * (house.dampers && active('wind') ? .75 : 1);
     const accel = ((floors[i + 1]?.force || 0) - f.force + thrust) / f.mat.mass - 1.6 * f.v;
     f.v += accel * step;
     f.x += f.v * step;
@@ -1047,7 +1174,7 @@ function simulate() {
     const support = !i && house.foundation;
     const strain = Math.abs(f.strain) / (support ? 1.3 : 1);
     const damage = breeze || !wind && !quake ? 0 :
-      (windLoad * 3.8 + (quakeLoad * 4.7 + strain * .13 + shake * .75) / (support ? 1.5 : 1)) * load;
+      (windLoad * 3.8 + (quakeLoad * 4.7 + strain * .13 + shake * .75) / foundationStrength(i)) * load;
     const hp = f.hp;
     f.hp -= (damage + exposeFloor(f, i, intensity)) * step;
     if (hp >= f.mat.hp * .4 && f.hp < f.mat.hp * .4) injure(f, 20, 50);
@@ -1176,9 +1303,10 @@ function foreground(time) {
 }
 
 function background(time) {
+  const [skyTop, horizon, leaves, shade] = landscapes[season];
   const sky = ctx.createLinearGradient(0, 0, 0, ground);
-  sky.addColorStop(0, '#b9e2ff');
-  sky.addColorStop(1, '#edf9ff');
+  sky.addColorStop(0, skyTop);
+  sky.addColorStop(1, horizon);
   box(0, 0, width, ground, sky);
 
   const unit = Math.min(1.3, width / 740, ground / 410);
@@ -1216,8 +1344,8 @@ function background(time) {
   }
   for (let i = 0; i <= w / 30 + 1; i++) {
     const x = i * 30, r = 18 + i * 17 % 23;
-    circle(x, h - 4, r, '#7fb497');
-    circle(x + 18, h, r * .68, '#63988b');
+    circle(x, h - 4, r, leaves);
+    circle(x + 18, h, r * .68, shade);
   }
   ctx.restore();
 
@@ -1473,6 +1601,14 @@ function drawFloor(f, i) {
       for (let x = -127; x < 138; x += 23) circle(x, -120, 2, '#ffcb58');
     }
     if (f.roof) line(ink, 4, -86, -124, -78, -119, -85, -113);
+    if (house.solar) {
+      for (const x of [-80, -24]) {
+        box(x + 21, -137, 8, 10, ink);
+        box(x, -157, 50, 22, '#356eb1', 3);
+        for (let j = 1; j < 5; j++) box(x + j * 10, -155, 1, 18, '#bce6ff');
+        box(x + 2, -147, 46, 1, '#bce6ff');
+      }
+    }
     if (snow) {
       const depth = 4 + snow * 13;
       box(-134, -124 - depth, 268, depth, '#e4faff', 2);
